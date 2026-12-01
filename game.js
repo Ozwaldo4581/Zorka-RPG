@@ -82,11 +82,10 @@ export const SECTOR_0_WEAPON_CATALOG = Object.freeze([
 export const SECTOR_0_UTILITY_CATALOG = Object.freeze([
     Object.freeze({ id: 'Boost', price: 500, input: 'Spacebar' }),
     Object.freeze({ id: 'Emergency Break', price: 500, input: 'Q' }),
-    Object.freeze({ id: 'Scrap Magnet', price: 1000, input: '1' }),
-    Object.freeze({ id: 'Beam Hook', price: 1000, input: '2' }),
-    Object.freeze({ id: 'Phase Shifter', price: 5000, input: '3' }),
-    Object.freeze({ id: "4d Jacob's Ladder", price: 5000, input: '4' }),
-    Object.freeze({ id: '1/100 Black Hole', price: 10000, input: '5' })
+    Object.freeze({ id: 'Beam Hook', price: 1000, input: '1' }),
+    Object.freeze({ id: 'Phase Shifter', price: 5000, input: '2' }),
+    Object.freeze({ id: "4d Jacob's Ladder", price: 5000, input: '3' }),
+    Object.freeze({ id: '1/100 Black Hole', price: 10000, input: '4' })
 ]);
 // Compatibility export retained for integrations that import the old name.
 export const SECTOR_0_SHOP_PRICES = SECTOR_0_WEAPON_CATALOG;
@@ -929,6 +928,17 @@ export class Game {
         window.addEventListener('resize', () => this.resize());
         window.addEventListener('keydown', (e) => {
             this.audio.unlock();
+            if (e.code === 'Tab') {
+                const target = e.target;
+                const isEditable = target?.isContentEditable || target?.matches?.('input, textarea, select');
+                if (!this.isShopMenuOpen && this.canAcceptGameplayInput() && !isEditable) {
+                    if (!e.repeat) this.keys.Tab = true;
+                    e.preventDefault();
+                } else {
+                    this.keys.Tab = false;
+                }
+                return;
+            }
             if (this.gameState === 'SPLASH') {
                 this.advanceFromSplash();
                 return;
@@ -1734,7 +1744,11 @@ export class Game {
 
     resetLockInputs() {
         this.resetMouseLockInput();
-        this.players.forEach(player => player.resetControllerAimLock(true));
+        if (this.keys) this.keys.Tab = false;
+        this.players.forEach(player => {
+            player.scrapMagnetActive = false;
+            player.resetControllerAimLock(true);
+        });
     }
 
     createTouchInputState() {
@@ -1774,7 +1788,7 @@ export class Game {
         this.mouse.y = point.y;
     }
 
-    canAcceptGameplayTouch() {
+    canAcceptGameplayInput() {
         return this.isInGameplayState() && !this.isPauseMenuOpen && !this.activeModal
             && !this.optionsOpenedFromPause && !this.victoryFadeActive && !this.victoryScreenActive;
     }
@@ -1785,7 +1799,7 @@ export class Game {
         if (this.isShopMenuOpen) {
             return false;
         }
-        if (!this.canAcceptGameplayTouch()) return false;
+        if (!this.canAcceptGameplayInput()) return false;
         this.audio?.unlock?.();
         const levelUp = this.hud.getLevelUpgradeAt(point.x, point.y, this.players, this.gameState === 'PVP');
         if (levelUp) {
@@ -2570,8 +2584,8 @@ export class Game {
         if (!player || player.isDead || player.isNPC) return false;
         if (code === 'Space') return player.activateBoost();
         if (code === 'KeyQ') return player.activateEmergencyBrake();
-        if (code === 'Digit3') return player.activatePhaseShifter();
-        if (code === 'Digit4' && player.ownsUtility("4d Jacob's Ladder")) {
+        if (code === 'Digit2') return player.activatePhaseShifter();
+        if (code === 'Digit3' && player.ownsUtility("4d Jacob's Ladder")) {
             const spawn = this.gameState === GAME_MODE.EXPERIMENTAL
                 ? Game.prototype.findExperimentalSpawn.call(this, player.radius,
                     this.players.filter(candidate => candidate !== player), player.roomId)
@@ -2584,16 +2598,14 @@ export class Game {
             player.applyStandardRespawnProtection();
             return true;
         }
-        if (code === 'Digit5') return Game.prototype.fireUtilityBlackHole.call(this, player);
+        if (code === 'Digit4') return Game.prototype.fireUtilityBlackHole.call(this, player);
         return false;
     }
 
     updateHeldUtilityIntents(player) {
         if (!player || player.isDead || player.isNPC || this.isShopMenuOpen || this.isPauseMenuOpen) return;
-        const utilityDigitsAvailable = true;
-        player.scrapMagnetActive = utilityDigitsAvailable
-            && player.ownsUtility('Scrap Magnet') && Boolean(this.keys.Digit1);
-        const wantsHook = utilityDigitsAvailable && player.ownsUtility('Beam Hook') && Boolean(this.keys.Digit2);
+        player.scrapMagnetActive = player.ownsUtility('Scrap Magnet') && Boolean(this.keys.Tab);
+        const wantsHook = player.ownsUtility('Beam Hook') && Boolean(this.keys.Digit1);
         const target = player.resolveAimLock(candidate => Game.prototype.isValidAimLockTarget.call(this, player, candidate));
         if (wantsHook && target) {
             if (player.beamHookTarget !== target) {
@@ -3488,7 +3500,7 @@ export class Game {
 
     handleFire(playerId) {
         const player = this.players.find(p => p.id === playerId);
-        if (!player || player.isDead || player.isWeaponLocked() || player.scrapMagnetActive
+        if (!player || player.isDead || player.isWeaponLocked()
             || this.victoryFadeActive || this.victoryScreenActive) return;
         if (this.gameState === GAME_MODE.EXPERIMENTAL && player.isNPC
             && !Game.prototype.hasHumanInExperimentalArea.call(this, player.roomId)) return;

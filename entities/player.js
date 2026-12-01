@@ -47,11 +47,11 @@ export const UTILITY_IDS = Object.freeze([
 export const UTILITY_PRESENTATION = Object.freeze({
     Boost: Object.freeze({ label: 'Boost', input: 'Space' }),
     'Emergency Break': Object.freeze({ label: 'Emergency Break', input: 'Q' }),
-    'Scrap Magnet': Object.freeze({ label: 'Scrap Magnet', input: '1' }),
-    'Beam Hook': Object.freeze({ label: 'Beam Hook', input: '2' }),
-    'Phase Shifter': Object.freeze({ label: 'Phase Shifter', input: '3' }),
-    "4d Jacob's Ladder": Object.freeze({ label: "4d Jacob's Ladder", input: '4' }),
-    '1/100 Black Hole': Object.freeze({ label: '1/100 Black Hole', input: '5' })
+    'Scrap Magnet': Object.freeze({ label: 'Scrap Magnet', input: 'Tab' }),
+    'Beam Hook': Object.freeze({ label: 'Beam Hook', input: '1' }),
+    'Phase Shifter': Object.freeze({ label: 'Phase Shifter', input: '2' }),
+    "4d Jacob's Ladder": Object.freeze({ label: "4d Jacob's Ladder", input: '3' }),
+    '1/100 Black Hole': Object.freeze({ label: '1/100 Black Hole', input: '4' })
 });
 
 export function getVibrationRenderOffset(now = Date.now(), amplitude = 2.5) {
@@ -213,7 +213,7 @@ export class Player {
     }
 
     ownsUtility(utilityId) {
-        return this.purchasedUtilities?.[utilityId] === true;
+        return utilityId === 'Scrap Magnet' || this.purchasedUtilities?.[utilityId] === true;
     }
 
     purchaseUtility(utilityId) {
@@ -2025,7 +2025,7 @@ export class Player {
 
     fire() {
         if (this.isEventHorizon) return null; // Event Horizon Horror does not shoot projectiles
-        if (this.spawnImmunityTimer > 0 || this.isWeaponLocked() || this.scrapMagnetActive) return null; // Cannot shoot during immunity
+        if (this.spawnImmunityTimer > 0 || this.isWeaponLocked()) return null; // Cannot shoot during immunity
 
         if (this.shotTimer <= 0 && this.consumeClipRound()) {
             // Main weapon logic

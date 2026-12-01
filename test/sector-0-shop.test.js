@@ -23,8 +23,8 @@ test('Shop DOM keeps purchases separate from its eligible primary selector', () 
         ['Ballistic', 'Antigun', 'Doublegun', 'Laser', 'Orb']);
     assert.doesNotMatch(selector, /Ghost|Missile/);
     assert.match(html, /#sector-0-shop-weapon-selector[\s\S]*z-index:\s*26/);
-    assert.equal((html.match(/shop-row shop-row-three-column/g) || []).length, 7);
-    assert.equal((html.match(/data-shop-utility=/g) || []).length, 7);
+    assert.equal((html.match(/shop-row shop-row-three-column/g) || []).length, 6);
+    assert.equal((html.match(/data-shop-utility=/g) || []).length, 6);
     assert.equal((html.match(/data-stub-shop-back/g) || []).length, 3);
     assert.equal((html.match(/id="btn-buy-round"/g) || []).length, 1);
 });
@@ -136,9 +136,9 @@ test('Modify Ship Player helpers reach requested scaling and persist their sourc
 
 test('Utility catalog prices are authoritative and purchases are atomic one-time unlocks', () => {
     assert.deepEqual(SECTOR_0_UTILITY_CATALOG.map(({ id, price, input }) => [id, price, input]), [
-        ['Boost', 500, 'Spacebar'], ['Emergency Break', 500, 'Q'], ['Scrap Magnet', 1000, '1'],
-        ['Beam Hook', 1000, '2'], ['Phase Shifter', 5000, '3'], ["4d Jacob's Ladder", 5000, '4'],
-        ['1/100 Black Hole', 10000, '5']
+        ['Boost', 500, 'Spacebar'], ['Emergency Break', 500, 'Q'],
+        ['Beam Hook', 1000, '1'], ['Phase Shifter', 5000, '2'], ["4d Jacob's Ladder", 5000, '3'],
+        ['1/100 Black Hole', 10000, '4']
     ]);
     const utilityShop = areas.find(area => area.role === EXPERIMENTAL_AREA_ROLE.UTILITY_SHOP);
     const player = new Player(0, 0, 1);
@@ -148,6 +148,9 @@ test('Utility catalog prices are authoritative and purchases are atomic one-time
     assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Boost'), false);
     assert.deepEqual([player.scrap, player.ownsUtility('Boost')], [499, false]);
     player.scrap = 10500;
+    assert.equal(Game.prototype.getUtilityShopOffer.call(game, player, 'Scrap Magnet'), null);
+    assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Scrap Magnet'), false);
+    assert.equal(player.scrap, 10500);
     assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Boost'), true);
     assert.deepEqual([player.scrap, player.ownsUtility('Boost')], [10000, true]);
     assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Boost'), false);
@@ -494,4 +497,20 @@ test('fresh Player keeps Ballistic default and no purchased Missile acquisition'
     player.resetTransientLifeState();
     assert.equal(player.equippedPrimaryGun, 'Ballistic');
     assert.equal(player.hasMissile, false);
+});
+
+test('Scrap Magnet is innate and preserves legacy purchase data through profile restoration', () => {
+    const player = new Player(0, 0);
+    assert.equal(player.ownsUtility('Scrap Magnet'), true);
+    assert.equal(player.purchaseUtility('Scrap Magnet'), false);
+
+    for (const purchased of [false, true]) {
+        player.applyPersistentProgression({ scrap: 1200, purchasedUtilities: { 'Scrap Magnet': purchased, Boost: true } });
+        assert.equal(player.ownsUtility('Scrap Magnet'), true);
+        assert.equal(player.purchaseUtility('Scrap Magnet'), false);
+        assert.equal(player.ownsUtility('Boost'), true);
+        const snapshot = player.getPersistentProgressionSnapshot();
+        assert.equal(snapshot.scrap, 1200);
+        assert.equal(snapshot.purchasedUtilities['Scrap Magnet'], purchased);
+    }
 });

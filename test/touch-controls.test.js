@@ -38,7 +38,7 @@ function createTouchGame() {
         isInGameplayState: () => true
     };
     for (const method of [
-        'createTouchInputState', 'getDesignPoint', 'canAcceptGameplayTouch', 'handleTouchPointerDown',
+        'createTouchInputState', 'getDesignPoint', 'canAcceptGameplayInput', 'handleTouchPointerDown',
         'handleTouchPointerMove', 'handleTouchPointerEnd', 'resetTouchInput', 'getTouchIntent'
     ]) game[method] = Game.prototype[method];
     game.touch = game.createTouchInputState();

@@ -36,22 +36,30 @@ test('Emergency Break uses acceleration over time and stops without reversing', 
     assert.equal(player.activateEmergencyBrake(), true);
 });
 
-test('Scrap Magnet uses a held 360-degree, ten-ship-length radius and suppresses primary fire', () => {
-    const player = own(new Player(0, 0), 'Scrap Magnet');
+test('Scrap Magnet attracts nearby Scrap in all directions while Game dispatches primary fire', () => {
+    const player = new Player(0, 0);
     player.scrapMagnetActive = true;
     const range = player.radius * 2 * 10;
     assert.equal(player.getScrapMagnetRange(), range);
-    const insideX = new SpaceDebris(range - 1, 0);
-    const insideY = new SpaceDebris(0, -(range - 1));
-    const outside = new SpaceDebris(-(range + 1), 0);
-    for (const debris of [insideX, insideY, outside]) Object.assign(debris, { vx: 0, vy: 0 });
-    const game = { gameState: GAME_MODE.EXPERIMENTAL, hazards: [insideX, insideY, outside] };
+    const insideAhead = new SpaceDebris(range - 1, 0);
+    const insideBeside = new SpaceDebris(0, -(range - 1));
+    const outsideRange = new SpaceDebris(-(range + 1), 0);
+    for (const debris of [insideAhead, insideBeside, outsideRange]) Object.assign(debris, { vx: 0, vy: 0 });
+    const game = {
+        gameState: GAME_MODE.EXPERIMENTAL, hazards: [insideAhead, insideBeside, outsideRange],
+        players: [player], projectiles: [], experimentalRooms: [], audio: {}, getActiveCameras: () => []
+    };
     assert.equal(Game.prototype.applyScrapMagnet.call(game, player, 0.1), 2);
-    assert.ok(insideX.vx < 0);
-    assert.ok(insideY.vy > 0);
-    assert.deepEqual([outside.vx, outside.vy], [0, 0]);
+    assert.ok(insideAhead.vx < 0);
+    assert.ok(insideBeside.vy > 0);
+    assert.deepEqual([outsideRange.vx, outsideRange.vy], [0, 0]);
+    Game.prototype.handleFire.call(game, player.id);
+    assert.equal(game.projectiles.length, 0);
     player.spawnImmunityTimer = 0;
-    assert.equal(player.fire(), null);
+    const ammo = player.getPrimaryAmmoState().ammo;
+    Game.prototype.handleFire.call(game, player.id);
+    assert.equal(game.projectiles.length, 1);
+    assert.equal(player.getPrimaryAmmoState().ammo, ammo - 1);
 });
 
 test('Scrap Magnet homing is finite, capped, and strengthens monotonically toward pickup', () => {
@@ -68,7 +76,7 @@ test('Scrap Magnet homing is finite, capped, and strengthens monotonically towar
 });
 
 test('Scrap Magnet uses the shortest displacement across a wrapped seam', () => {
-    const player = own(new Player(1, 100), 'Scrap Magnet');
+    const player = new Player(1, 100);
     player.scrapMagnetActive = true;
     const debris = new SpaceDebris(WORLD_WIDTH - 1, 100);
     Object.assign(debris, { vx: 0, vy: 0 });
@@ -79,7 +87,7 @@ test('Scrap Magnet uses the shortest displacement across a wrapped seam', () => 
 });
 
 test('Scrap Magnet redirects tangential Scrap toward normal pickup and stops on release', () => {
-    const player = own(new Player(0, 0), 'Scrap Magnet');
+    const player = new Player(0, 0);
     player.scrapMagnetActive = true;
     const debris = new SpaceDebris(300, 0);
     Object.assign(debris, { vx: 0, vy: 500, lifeSpan: 100 });
@@ -103,15 +111,15 @@ test('Scrap Magnet redirects tangential Scrap toward normal pickup and stops on 
 });
 
 test('Scrap Magnet held intent releases immediately and render vibration never changes world position', () => {
-    const player = own(new Player(12, 34), 'Scrap Magnet');
-    const game = { keys: { Digit1: true }, isShopMenuOpen: false, isPauseMenuOpen: false,
+    const player = new Player(12, 34);
+    const game = { keys: { Tab: true }, isShopMenuOpen: false, isPauseMenuOpen: false,
         isValidAimLockTarget: () => false };
     Game.prototype.updateHeldUtilityIntents.call(game, player);
     assert.equal(player.scrapMagnetActive, true);
     assert.notDeepEqual(player.getScrapMagnetRenderOffset(10), { x: 0, y: 0 });
     assert.notDeepEqual(player.getScrapMagnetRenderOffset(10), player.getScrapMagnetRenderOffset(20));
     assert.deepEqual([player.x, player.y], [12, 34]);
-    game.keys.Digit1 = false;
+    game.keys.Tab = false;
     Game.prototype.updateHeldUtilityIntents.call(game, player);
     assert.equal(player.scrapMagnetActive, false);
     assert.deepEqual(player.getScrapMagnetRenderOffset(20), { x: 0, y: 0 });
@@ -124,10 +132,12 @@ test('Beam Hook preserves radial distance, follows target translation, and relea
     const target = new Player(0, 0, 2);
     player.lockedAimTarget = target;
     const game = { gameState: GAME_MODE.SOLO, players: [player, target], asteroids: [], hazards: [], projectiles: [] };
-    player.beamHookTarget = target;
-    player.beamHookDistance = 100;
-    player.beamHookTargetX = 0;
-    player.beamHookTargetY = 0;
+    game.keys = { Digit2: true };
+    Game.prototype.updateHeldUtilityIntents.call(game, player);
+    assert.equal(player.beamHookTarget, null);
+    game.keys = { Digit1: true };
+    Game.prototype.updateHeldUtilityIntents.call(game, player);
+    assert.equal(player.beamHookTarget, target);
     target.x = 25;
     assert.equal(Game.prototype.applyBeamHookConstraint.call(game, player), true);
     assert.ok(Math.abs(Math.hypot(player.x - target.x, player.y - target.y) - 100) < 1e-9);
@@ -138,7 +148,8 @@ test('Beam Hook preserves radial distance, follows target translation, and relea
 
 test('Phase Shifter is intangible and untargetable for six seconds with a 24-second cooldown', () => {
     const player = own(new Player(0, 0), 'Phase Shifter');
-    assert.equal(player.activatePhaseShifter(), true);
+    const game = { players: [player], isInGameplayState: () => true };
+    assert.equal(Game.prototype.handleUtilityKeyDown.call(game, 'Digit2'), true);
     assert.deepEqual([player.isTargetable(), player.isIntangible(), player.isDamageImmune()], [false, true, true]);
     player.updateUtilityTimers(6);
     assert.deepEqual([player.isTargetable(), player.isIntangible()], [true, false]);
@@ -153,7 +164,7 @@ test("4d Jacob's Ladder relocates with respawn protection but preserves velocity
     const game = { gameState: GAME_MODE.SOLO, players: [player], asteroids: [], hazards: [],
         isPauseMenuOpen: false, isShopMenuOpen: false, activeModal: null, optionsOpenedFromPause: false,
         isInGameplayState: () => true };
-    assert.equal(Game.prototype.handleUtilityKeyDown.call(game, 'Digit4'), true);
+    assert.equal(Game.prototype.handleUtilityKeyDown.call(game, 'Digit3'), true);
     assert.deepEqual([player.vx, player.vy, player.scrap], [7, 8, 99]);
     assert.ok(player.spawnImmunityTimer > 0);
     assert.notDeepEqual([player.x, player.y], [10, 20]);
@@ -163,8 +174,10 @@ test('Black Hole creates one straight Event Horizon projectile, crosses walls, e
     const player = own(new Player(0, 0), '1/100 Black Hole');
     player.rotation = Math.PI / 2;
     const camera = { x: 0, y: 0, zoom: 1 };
-    const game = { gameState: GAME_MODE.SOLO, projectiles: [], getPlayerOneCamera: () => camera };
-    assert.equal(Game.prototype.fireUtilityBlackHole.call(game, player), true);
+    const game = { gameState: GAME_MODE.SOLO, players: [player], projectiles: [],
+        getPlayerOneCamera: () => camera, isInGameplayState: () => true };
+    assert.equal(Game.prototype.handleUtilityKeyDown.call(game, 'Digit5'), false);
+    assert.equal(Game.prototype.handleUtilityKeyDown.call(game, 'Digit4'), true);
     assert.equal(game.projectiles.length, 1);
     const projectile = game.projectiles[0];
     assert.ok(projectile instanceof Projectile);
@@ -187,4 +200,60 @@ test('death cleanup resets temporary utility effects but preserves ownership and
     assert.deepEqual([player.boostTimer, player.phaseShifterTimer, player.emergencyBrakeActive], [0, 0, false]);
     assert.deepEqual([player.boostCooldownTimer, player.phaseShifterCooldownTimer], cooldowns);
     assert.deepEqual([player.ownsUtility('Boost'), player.ownsUtility('Phase Shifter')], [true, true]);
+});
+
+test('Tab is suppressed and held only during gameplay outside editable fields', t => {
+    const handlers = new Map();
+    const element = { addEventListener() {} };
+    globalThis.window = { addEventListener: (type, handler) => handlers.set(type, handler) };
+    globalThis.document = {
+        addEventListener() {}, getElementById: () => element, querySelectorAll: () => []
+    };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const player = new Player(0, 0);
+    const game = Object.assign(Object.create(Game.prototype), {
+        gameState: GAME_MODE.EXPERIMENTAL, keys: {}, players: [player], canvas: element,
+        audio: { unlock() {} }, resetMouseLockInput() {}
+    });
+    game.bindEvents();
+
+    function pressTab(target, repeat = false) {
+        let prevented = false;
+        handlers.get('keydown')({ code: 'Tab', repeat, target, preventDefault() { prevented = true; } });
+        return prevented;
+    }
+
+    assert.equal(pressTab(), true);
+    assert.equal(game.keys.Tab, true);
+    assert.equal(pressTab(undefined, true), true);
+    handlers.get('keyup')({ code: 'Tab' });
+    assert.equal(game.keys.Tab, false);
+
+    for (const state of [
+        { gameState: 'MENU' }, { gameState: 'SPLASH' }, { isPauseMenuOpen: true },
+        { isShopMenuOpen: true }, { optionsOpenedFromPause: true }, { activeModal: 'quit' },
+        { victoryScreenActive: true }
+    ]) {
+        Object.assign(game, state);
+        assert.equal(pressTab(), false);
+        assert.equal(game.keys.Tab, false);
+        for (const key of Object.keys(state)) delete game[key];
+        game.gameState = GAME_MODE.EXPERIMENTAL;
+    }
+    for (const target of [{ matches: selector => selector.includes('input') }, { isContentEditable: true }]) {
+        assert.equal(pressTab(target), false);
+        assert.equal(game.keys.Tab, false);
+    }
+
+    assert.equal(pressTab(), true);
+    game.updateHeldUtilityIntents(player);
+    assert.equal(player.scrapMagnetActive, true);
+    handlers.get('blur')();
+    assert.equal(game.keys.Tab, false);
+    assert.equal(player.scrapMagnetActive, false);
+    assert.equal(pressTab(undefined, true), true);
+    assert.equal(game.keys.Tab, false);
 });
