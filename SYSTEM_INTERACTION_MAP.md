@@ -36,7 +36,7 @@ Human room membership + semantic area role → Game interaction intent (Space in
 
 The Space Bar is a special transaction: `handleSpaceBarRoundIntent()` spends Scrap, increments Game-owned encounter `npcLevel`, reconciles ordinary population and saves. It does not directly grant a Player RPG level. Weapons, Utility and Ship Modification purchases mutate the corresponding Player-owned progression state. Failed transactions do not mutate gameplay state. Free primary selection is distinct from a paid weapon purchase.
 
-Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets/world as required → derived feedback. Keep cooldowns and ownership consistent through death; for Scrap Magnet, Game redirects eligible debris using Player's 10-length range and held intent, then normal pickup handles collection.
+Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets/world as required → derived feedback. Keep cooldowns and ownership consistent through death; for Scrap Magnet, holding **Tab** during gameplay sets Player’s held intent. Game redirects eligible debris within Player’s 10-length range while primary fire remains available, then normal pickup handles collection. Releasing **Tab** clears the held input. Menus and editable fields retain normal Tab navigation.
 
 ## Human death → recovery → persistence
 

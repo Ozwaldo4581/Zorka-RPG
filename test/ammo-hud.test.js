@@ -58,18 +58,11 @@ test('gameplay HUD composes selected primary, Utilities, then optional Missile',
 
     const withoutMissile = hud.getBottomHudBoxes(player);
     assert.deepEqual(withoutMissile.map(box => box.weaponId || box.utilityId),
-        ['Laser', 'Boost', 'Phase Shifter']);
-    assert.deepEqual(withoutMissile.map(box => box.type), ['primary', 'utility', 'utility']);
+        ['Laser', 'Boost', 'Scrap Magnet', 'Phase Shifter']);
+    assert.deepEqual(withoutMissile.map(box => box.type), ['primary', 'utility', 'utility', 'utility']);
     assert.equal(hud.getPrimaryWeaponBoxes(player).length, 1);
     assert.equal(withoutMissile.some(box => box.weaponId === 'Ballistic' || box.weaponId === 'Antigun'), false);
     assert.equal(withoutMissile[0].x < withoutMissile[1].x, true);
-
-    const initialWidth = withoutMissile.at(-1).x + withoutMissile.at(-1).width - withoutMissile[0].x;
-    player.purchaseUtility('Scrap Magnet');
-    const expanded = hud.getBottomHudBoxes(player);
-    assert.ok(expanded.at(-1).x + expanded.at(-1).width - expanded[0].x > initialWidth);
-    assert.deepEqual(expanded.filter(box => box.type === 'utility').map(box => box.utilityId),
-        UTILITY_IDS.filter(id => ['Boost', 'Scrap Magnet', 'Phase Shifter'].includes(id)));
 
     player.weaponPurchaseTiers.Missile = 1;
     player.syncPurchasedWeaponBonuses();
@@ -100,9 +93,8 @@ test('primary hit geometry contains only the rendered selected-primary bookend',
 test('Utility Bar hides unpurchased utilities and expands in canonical order', () => {
     const hud = new HUD();
     const player = new Player(0, 0);
-    assert.deepEqual(hud.getUtilityBoxes(player), []);
+    assert.deepEqual(hud.getUtilityBoxes(player).map(box => box.utilityId), ['Scrap Magnet']);
     player.purchaseUtility('Phase Shifter');
-    player.purchaseUtility('Scrap Magnet');
     player.purchaseUtility('Boost');
     assert.deepEqual(hud.getUtilityBoxes(player).map(box => box.utilityId),
         UTILITY_IDS.filter(id => ['Boost', 'Scrap Magnet', 'Phase Shifter'].includes(id)));
@@ -121,7 +113,7 @@ test('Utility Bar renders ready keys, two-decimal cooldowns, and Player-owned ac
     const cooling = context();
     hud.drawUtilityBar(cooling, player, 960, 920);
     assert.deepEqual(cooling.texts.filter(text => text.y === 912).map(text => text.value),
-        ['11.23', 'Q', '1', '2', '3.50', '4', '0.00']);
+        ['11.23', 'Q', 'Tab', '1', '3.50', '3', '0.00']);
     assert.equal(new Set(cooling.strokes.filter(stroke => stroke.color === player.color && stroke.lineWidth === 3)
         .map(stroke => `${stroke.x}:${stroke.y}`)).size, 5);
     player.boostTimer = player.phaseShifterTimer = 0;
@@ -129,5 +121,5 @@ test('Utility Bar renders ready keys, two-decimal cooldowns, and Player-owned ac
     const ready = context();
     hud.drawUtilityBar(ready, player, 960, 920);
     assert.deepEqual(ready.texts.filter(text => text.y === 912).map(text => text.value),
-        ['Space', 'Q', '1', '2', '3', '4', '5']);
+        ['Space', 'Q', 'Tab', '1', '2', '3', '4']);
 });
