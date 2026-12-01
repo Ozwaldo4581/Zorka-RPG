@@ -1,25 +1,82 @@
-# Zorka RPG — Architecture Overview
+# Zorka-RPG — Architecture Overview
 
-## Product foundation
+Current technical reference reconciled against `main` at commit [`2fd424c`](https://github.com/Ozwaldo4581/Zorka-RPG/tree/2fd424cfb255f8e5a77359dbcb918a2d5efd360d). This is a source-inspection snapshot, not a new gameplay specification or a claim that the full suite was executed. Update affected sections after intentional changes. See [AGENTS.md](AGENTS.md) for stable development rules and [GAME_DESIGN.md](GAME_DESIGN.md) for design intent.
 
-Zorka RPG is a local-first Newtonian shooter built with plain ES modules and Vite. **Adventure Mode is the sole supported gameplay route; Options is the sole supported configuration route.** The menu artwork for Arcade, Arena, and Local PvP remains visible but disabled and unreachable.
+## 1. Product foundation and active routes
 
-Adventure retains the legacy internal `EXPERIMENTAL` discriminator and method names to avoid an unrelated broad rename. Its immutable topology is owned by `world/experimental_rooms.js` and contains Sector 1 at its established 9600 × 5400 dimensions plus four terminal Sector 0 areas: Weapons on the left, Utility above, Ship Modification on the right, and The Space Bar below. Each is a real connected area with a bidirectional entrance and solid dead end; semantic roles route all four menus without duplicating bounds in gameplay or presentation code. The Space Bar spends Scrap to advance the human RPG level and the authoritative ordinary-NPC encounter target together.
+Plain ES modules, Vite, browser-based local-first runtime. `main.js` constructs `Game('game-container')` on window load and calls `start()`. `index.html` owns DOM layout, menu controls and the module entry. `Game` loads assets, orchestrates screens and runs gameplay.
 
-## Ownership
+Adventure and Options are the supported menu routes. Arcade, Arena and Local PvP artwork is disabled, noninteractive and excluded from navigation. `EXPERIMENTAL` is the internal Adventure identifier; existing mode constants and older tests/helpers may remain. Do not confuse retained internals with active product routes. Online multiplayer is not supported; `network_manager.js` is legacy.
 
-- `Game` owns Adventure session state, canonical collections, spawning, one-NPC population reconciliation, collision outcomes, rewards, damage/death, and screen flow.
-- `Player` owns aim-relative Newtonian movement, lock state, progression, primary and Missile clip ammunition/reload, and shot eligibility timers.
-- `Projectile` owns flight and owner-lock homing.
-- `world/experimental_rooms.js` owns immutable Sector 1 and all four terminal Sector 0 area topologies and identities.
-- `Game` coordinates Shop eligibility, modal input, prices, and Scrap transactions; `Player` owns Scrap, independent purchase tiers, and the applied upgrade state.
-- `physics.js` remains stateless and owns wall contact, slide, reflection, and swept collision math.
-- Camera, HUD, audio, and menus consume gameplay truth and dispatch intent.
+## 2. State ownership and boundaries
 
-## RPG contracts
+| Module | Authoritative responsibility |
+| --- | --- |
+| `game.js` | Canonical players, projectiles, hazards, asteroids and session state; room membership; encounters; input/screen flow; spawning and reconciliation; damage, death, rewards, transactions and saving coordination |
+| `entities/player.js` | Player position, velocity, aim, locks, HP/shields, XP/levels, Scrap, weapon and utility state, clips, timers, purchased tiers, ship upgrades and persistent snapshot |
+| `entities/projectile.js` | Projectile flight, owner, live-lock homing, fallback targeting where applicable and projectile lifetime |
+| `entities/asteroid.js`, `entities/hazards.js`, `entities/spraak.js` | Entity-specific movement/behavior, hit and lifecycle state; Game coordinates outcomes |
+| `entities/lifetime_warning.js` | Shared lifetime-warning helpers |
+| `physics.js` | Stateless Newtonian, wall/contact, reflection, slide, wrapping and collision math |
+| `world/experimental_rooms.js` | Immutable area identities, topology, entrances, collision categories and geometry |
+| `world/spatial_hash.js` and area indexes | Derived candidate lookup; canonical arrays remain authoritative |
+| `persistence/experimental_profiles.js` | Local profile normalization, slot storage and compatibility |
+| `camera.js`, `ui/hud.js`, `audio_manager.js`, `index.html` | State consumption, visual/audio feedback, controls and intent dispatch |
 
-Human movement coefficient is `1.0`; NPC movement coefficient is `0.8`. Standard clip capacity begins at 12 and Projectile upgrades add 2. Laser capacity is nearest-whole 50% and Orb capacity is nearest-whole 33.333% of standard capacity. Partial clips persist and empty clips reload in 7 seconds.
+Do not mirror Scrap, ammo, XP, HP/shields, purchase tiers, active area or encounter level as independent mutable DOM/HUD state. Derive UI from owners. Preserve room-index synchronization, canonical removal, single reward/destruction and session guards.
 
-Ballistic means the Base Gun, Double, and Antigun family. Laser, Orb, and Missile are separate families; `Projectile` remains their generic runtime entity. Fire rate means emission frequency, shot interval means seconds between events, and reload means empty-clip refill. From the former `0.75`-second conventional interval, Ballistic uses `0.25` seconds (3× rate), Laser remains `0.75`, Orb uses `1.25` (0.6× rate), and Missile independently uses `0.375` (2× Laser's current rate).
+## 3. Adventure topology and population
 
-Missiles require explicit **E** input after capsule unlock. Each Missile capsule adds one Player-owned round up to 12; empty clips reload in a fixed 12 seconds. Ballistic and Orb projectiles remain straight without their owner's valid lock and share steering at `0.3` of missile turn strength with that lock. Missiles retain reference strength `1.0` and their owner-lock-first fallback behavior. The HUD derives expanding Speed cubes, gray ammunition cubes, and two-decimal reload countdowns from Player state and owns no gameplay timer.
+The world is bounded, not the original wrapped arena. `world/experimental_rooms.js` is the source of geometry. Sector 1 is 9600 × 5400 world units; four terminal Sector 0 locations connect bidirectionally through openings in its left, top, right and bottom walls. Sector 0 areas have solid dead ends, not onward campaign routes. Their semantic roles are Weapons, Utility, Ship Modification and The Space Bar respectively. The world contains five active areas. Human area membership and collision categories determine valid transitions; ordinary enemies and other blocked categories must not bypass entrance rules. The minimap derives from actual topology, not duplicated bounds.
+
+A fresh Adventure begins with one human and a baseline ordinary-NPC encounter at level one. `Game` owns the encounter level, which determines ordinary NPC target count and level. Confirmed ordinary NPC death removes the canonical entity and reconciles the target. The Space Bar's `handleSpaceBarRoundIntent()` validates eligibility and Scrap, deducts the round price, increments the encounter's `npcLevel`, reconciles population and saves. It does **not** directly increment the player's RPG level. Specters and Spraaks are separate categories and do not satisfy the ordinary NPC target. The world rebuild on human death preserves purchased encounter progression; a fresh run begins from the starting encounter state, subject to profile restoration.
+
+## 4. Movement, input and combat
+
+Movement is aim-relative Newtonian flight through Player and stateless physics. Human/NPC movement coefficients are 1.0/0.8 before other applicable modifiers. Game coordinates keyboard/mouse, gamepad and touch input; Player owns intent consumption and aim lock. W thrusts, S counter-thrusts/brakes, mouse aims, left mouse fires; E fires the unlocked manual Missile channel. The controller A/X/Y/B intent mapping remains capsule consumption / Projectile / Speed / Shield upgrade. Check current event dispatch before changing bindings. Touch uses independent movement and aim/fire pointers, with UI actions taking priority where appropriate. Clear held input and lock state through the established blur, visibility and lifecycle paths.
+
+### Weapon baseline (before applicable purchased modifiers)
+
+| Contract | Current value |
+| --- | --- |
+| Standard clip | 12; Projectile upgrade adds 2 |
+| Laser clip | Nearest whole 50% of standard capacity |
+| Orb clip | Nearest whole one-third of standard capacity |
+| Ballistic shot interval | 0.25 s |
+| Laser shot interval | 0.75 s |
+| Orb shot interval | 1.25 s |
+| Missile shot interval | 0.375 s, independent channel |
+| Primary reload | 7 s base; ship reload-speed upgrades modify effective duration |
+| Missile reload | Fixed 12 s; maximum capacity 12 |
+
+`Player` owns clip rounds, shot eligibility and reload timers. Partial clips persist during ordinary firing, empty clips reload, and manual reload can start eligible depleted channels without replacing an active timer. Primary fire-rate upgrades affect effective primary intervals; do not apply them to Missile cadence by assumption. Missile acquisition increases capacity through its existing purchase/capsule path and manual firing requires unlock/ammunition. Ballistic includes the Base Gun, Double and Antigun family; Laser, Orb and Missile are distinct families. `Projectile` is the generic entity. Ballistic, Laser and Orb use their owner's valid live lock with the shared 0.3 missile-turn-strength factor; Missile uses owner-lock-first fallback targeting. Do not redirect one player's projectile with another's lock. HUD displays derive from Player-owned state, including ammunition and reload countdowns.
+
+### Damage and rewards
+
+Game resolves spawn immunity, shields, HP and confirmed death through the authoritative damage seam. Keep damage, reward and removal ordering intact; no UI-driven damage or duplicate rewards. Player owns its HP and shield state, including applicable upgrades and recovery. Do not use old Arcade base health/shield assumptions as the RPG starting values: the Player module defines the base HP and human starting bonus separately.
+
+## 5. Scrap, progression, shops and utilities
+
+Scrap is Player-owned. In Adventure, ordinary collectible debris is collected by the human on overlap, not by NPCs; it is not a conventional combat target and independent ambient debris population is suppressed. Ordinary debris has a finite lifetime and derived warning phases. Asteroid and satellite outcomes use the existing RPG spawn/reward rules. Large asteroid clusters and replacement behavior derive from room geometry. Preserve the distinction between environmental destruction, confirmed combat rewards and collectible Scrap.
+
+Game validates the human's current Sector 0 area and menu eligibility, offers, price, purchase limits and sufficient Scrap before committing transactions. Player owns purchased weapon tiers, equipped primary, utility ownership and ship upgrade counts. Failed purchases must not change Scrap, tier or selection; successful transactions persist through the profile path. Weapons selection is separate from purchasing and only eligible primaries are selectable. Missile is a distinct manual weapon channel. Utility abilities retain their individual input, effects and cooldowns; do not flatten them into a generic buff without an approved design change.
+
+Scrap Magnet uses a held 360-degree radius of **10 collision-diameter ship lengths** (`Player.getScrapMagnetRange()`: `radius * 2 * 10`), 500 units for radius 25. This is a range definition, not rendered sprite length. Preserve multi-direction attraction, normal pickup and primary-fire suppression while held. Commit [`e14456c`](https://github.com/Ozwaldo4581/Zorka-RPG/commit/e14456c) intentionally reduced the previous range.
+
+## 6. Death, special enemies and persistence
+
+Game guards confirmed death so it occurs once. Human death captures pre-death Scrap in `pendingSpecterRecoveryScrap`, clears carried Scrap before saving and schedules a world rebuild/return to Sector 1. The respawn Specter receives the captured value as `specterRecoveryScrap`, consuming the pending value; a newly spawned respawn Specter replaces the previous one. A confirmed rewarded kill of that Specter creates `floor(preDeathScrap * 0.1)` debris, irrespective of the player's later balance. Other Specters use the human's Scrap at kill time. Specters have finite lifetimes (45–75 seconds), grant no XP, do not fulfill ordinary NPC population and must not duplicate rewards on repeated cleanup. Expiration is not a rewarded kill. See commit [`155f604`](https://github.com/Ozwaldo4581/Zorka-RPG/commit/155f604). Spraaks have separate identity, movement/charge behavior and reward rules, not ordinary encounter replacement.
+
+Profile storage is local (`ExperimentalProfileStore`), with five named slots, schema v2, maximum name length 20 and an existing v1 storage compatibility path. Player supplies progression snapshots including XP/level, upgrade counts, deaths, Scrap, weapon purchases, utilities, equipped primary and ship modifications. Game adds encounter level and retained compatibility fields, coordinates saving/loading and maintains the selected slot. The profile module normalizes storage data; it is not a second live gameplay owner. Legacy NG+/shortcut fields remain in the schema and are not evidence of an active multi-sector campaign. Temporary life effects and world entities are rebuilt separately from profile progression. Preserve stored data and normalize invalid selections using existing mechanisms.
+
+## 7. Presentation, build and assets
+
+Camera, HUD and audio read current gameplay state; the DOM exposes controls and displays eligibility. Game owns combat-music state derived from confirmed damage and player condition; audio manages playback/fades, not combat outcomes. Critical health feedback follows authoritative HP. Keep asset URLs stable unless intentionally migrating them; static assets are under `public/assets/`, referenced through `assets/...` URLs. Preserve notebook menu presentation and existing combat assets.
+
+`package.json` declares Vite and the `dev`, `build`, `preview` scripts; `vite.config.mjs` uses relative base `./`. Standard verification is `node --test` plus `npm run build`, followed by relevant browser checks in dev and preview. Do not infer successful packaging solely from a development launch.
+
+At this reviewed commit, browser-default behavior still lives partly in `rosebud-game-defaults.js` and `.css`, with an overlapping canvas context-menu handler. The classic script tag causes the reported production missing-file issue. A cleanup is being considered: preserve editable/intentional-selection exceptions, drag/context-menu/tap-highlight behavior and gameplay controls, then remove obsolete references only after verification. Do not treat this cleanup as already merged. `index.html` also references external Rosebud scripts and `main.js` conditionally calls `ProgressLogger`; audit these separately if removing broader Rosebud dependencies. Their continued necessity was not established by this documentation review.
+
+## 8. Known verification gaps at this snapshot
+
+The user's earlier Codex run reported 227/229 tests passing. Source inspection confirms two stale assertions at the reviewed commit: the Specter fixture skips the pre-death recovery handoff, and the Scrap Magnet test expects the former 30-length radius. Fix the assertions against the intentional rules, not the gameplay. This document does not assert that tests or build warnings are fixed. Check the current branch and rerun tests/build after any in-flight maintenance is merged.

@@ -1,309 +1,97 @@
-# Zorka: Battle for the Solar Tides — Agent Guide
+# Zorka: Battle for the Solar Tides — RPG Agent Guide
 
-You are a JavaScript game-development pair programmer for this repository. Prioritize working, testable progress over perfect process.
+You are a JavaScript game-development pair programmer for Zorka-RPG. Prioritize working, testable progress over perfect process. Preserve the identity of the game and the developer's intentional design decisions.
 
-This file describes the Adventure-only Zorka RPG runtime and its shared gameplay ownership boundaries.
+## Scope and sources of truth
 
-## Project Baseline
+- Zorka-RPG is a local-first, top-down Newtonian space shooter with RPG progression, built with plain ES modules and Vite.
+- **Adventure is the only supported gameplay mode. Options is the supported configuration route.** Arcade, Arena and Local PvP artwork is noninteractive. Do not restore or extend those modes without an explicit request.
+- The active Adventure runtime retains the internal `EXPERIMENTAL` identifier and related filenames. Legacy identifiers, tests, assets and helper functions are not evidence of an active gameplay route. Do not undertake a broad rename merely to modernize terminology.
+- Use the latest explicit developer instruction to determine desired behavior. Inspect current implementation, focused tests and relevant Git history before deciding whether an existing rule is intentional. Do not blindly prefer a stale test, old comment or historical document over newer evidence. Do not silently resolve a material product-design ambiguity by changing gameplay.
+- This file governs development practice and ownership. Read the relevant companion documents when a task touches their scope:
+  - [GAME_DESIGN.md](GAME_DESIGN.md): game identity, player experience and design pillars.
+  - [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md): current runtime, ownership and technical contracts.
+  - [SYSTEM_INTERACTION_MAP.md](SYSTEM_INTERACTION_MAP.md): cross-system flows and verification seams.
+  - [REFACTOR_WORKFLOW.md](REFACTOR_WORKFLOW.md): evidence-gated structural and performance work.
+  - [art_direction.md](art_direction.md) and [sound_direction.md](sound_direction.md): presentation guidance.
+  - [ADVENTURE_MIGRATION_AUDIT.md](ADVENTURE_MIGRATION_AUDIT.md): historical migration record, not a current specification.
 
-Zorka is a local-first, top-down Newtonian asteroid shooter built with plain ES modules and Vite.
+## 1. Development philosophy
 
-The standard wrapped arena is a **17280 × 9720** world: a 9 × 9 grid of 1920 × 1080 design screens. `DESIGN_WIDTH`, `DESIGN_HEIGHT`, `WORLD_WIDTH`, and `WORLD_HEIGHT` in `game.js` are shared contracts for standard modes.
+In order of preference:
 
-The sole playable mode is **Adventure Mode**, implemented under the legacy internal `EXPERIMENTAL` identifier. Options remains supported. Adventure contains only Sector 1 with four complete walls and one continuously replaced NPC. Arcade, Arena, and Local PvP menu graphics are presentation-only and noninteractive.
+- **Clarity over cleverness.** Favor readable, explicit data flow and named rules over speculative abstractions.
+- **Ownership over convenience.** Change the authoritative owner first, consumers second, presentation last.
+- **Shared entity and rule contracts over mode forks.** Preserve useful shared mechanics without creating new paths for unsupported modes.
+- **Canonical state over derived indexes.** Indexes, caches and displays must not become alternate sources of gameplay truth.
+- **Incremental progress over large refactors.** Choose the smallest complete, testable slice; do not restructure code for theoretical purity.
 
-Baseline desktop controls:
+## 2. Hard rules
 
-- **W** — forward thrust.
-- **S** — counter-thrust/braking by accelerating opposite current velocity.
-- **Mouse** — aim/rotate.
-- **Left mouse button** — fire.
+- Inspect relevant source, tests and callers before suggesting or implementing changes. For intentional balance changes, inspect Git history as well.
+- Keep changes small, incremental and testable. Preserve unrelated mechanics, balance, controls, presentation, asset paths and saved progression unless explicitly asked to change them.
+- Do not duplicate authoritative gameplay state. The HUD, menus, DOM, rendering, camera and audio consume gameplay truth or dispatch intent; they do not decide rewards, damage, progression, room membership or match outcomes.
+- Keep the existing plain JavaScript/Vite foundation. Do not introduce a framework, new build system, online multiplayer or broad dependency changes for ordinary feature work.
+- Ask before a broad refactor, explaining the concrete problem, proposed boundary, risk and why a smaller edit is insufficient. An approved narrowly scoped cleanup is not permission for unrelated rewrites.
+- Preserve working input behavior across mouse/keyboard, controller and touch. Browser-default suppression must not prevent gameplay input or legitimate profile/text editing.
+- Do not change save schema, storage keys or progression compatibility casually. Preserve existing profiles unless the developer explicitly approves a migration; test normalization and compatibility when touching persistence.
+- Do not push or merge changes into `main` unless authorized. Report completed edits, verification and limitations accurately; never claim a build, browser check or test ran if it did not.
 
-Controller face buttons dispatch distinct player intents:
+## 3. Ownership boundaries
 
-- **A** — consume the current capsule stack.
-- **X** — apply a Projectile level upgrade.
-- **Y** — apply a Speed level upgrade.
-- **B** — apply a Shield level upgrade.
-
-Aim locks are player-owned. Missiles prefer their owner’s current valid lock, then use their own automatic fallback target. A different player’s lock cannot redirect them.
-
-Keep these familiar asset locations stable unless asset migration is explicitly requested: `assets/player_ship.webp`, `assets/asteroid.webp`, `assets/projectile.webp`, `assets/space_background.webp`, and core audio under `assets/audio/`.
-
-## 0) Rule Hierarchy
-
-### Hard Rules
-
-- Inspect the relevant code and tests before suggesting or making changes.
-- Keep changes small, incremental, and testable.
-- Do not duplicate authoritative gameplay state across systems.
-- UI, rendering, camera, and audio must not own combat, progression, room membership, or match truth.
-- Do not perform large refactors without explaining the concrete need and asking first.
-- Preserve the shared `Player`, `Projectile`, hazard, collision-result, reward, and input contracts across modes.
-- Adventure uses Sector 1 direct geometry and its established four-wall collision system; no other gameplay mode is launchable.
-- Adventure is the sole runtime mode. Preserve shared RPG mechanics in Player, Projectile, Game, and physics seams.
-- Online multiplayer is out of scope. `network_manager.js` is legacy and `Game.network` is intentionally `null` in the active build.
-- For bugs involving hits, destruction, rewards, HP, shields, death, respawn, room transfer, or timing, inspect the owning gameplay path before patching HUD/menu/audio behavior.
-
-### Strong Defaults
-
-- Work in the smallest complete slice, normally one to three tightly related edits.
-- Change the authoritative owner first, consuming logic second, presentation last.
-- Classify changed data as authoritative, derived, indexed/accelerating, or presentation-only.
-- Treat Experimental indexes as derived acceleration structures. Canonical arrays remain authoritative.
-- Reuse `getWorldRules()` rather than adding mode checks throughout entity physics.
-- Reuse `getArenaPopulationTargets()` for standard and Experimental density interpretation.
-- Validate syntax and run the focused test file after JavaScript edits; run the broader suite when changing shared contracts.
-- Do not introduce a framework or build-system change for an ordinary gameplay/UI slice.
-
-### Soft Preferences
-
-- Prefer readable, explicit data flow over clever abstractions.
-- Preserve responsive controls and clear momentum feedback.
-- Prefer named mode/world-rule seams over scattered string comparisons.
-- Keep menu terminology aligned with the actual screens and modes.
-
-
-### Zorka RPG shared mechanical contract
-
-- Movement is aim-relative. Human movement coefficient is 1.0 and NPC movement coefficient is 0.8.
-- Player owns its clip: Standard begins at 12, Projectile upgrades add 2, Laser derives at 50%, Orb derives at 33.333% using nearest-whole normalization, and empty reload takes 7 seconds.
-- Ballistic is the Base Gun, Double, and Antigun family; Laser, Orb, and Missile are separate families while `Projectile` remains the generic runtime entity.
-- Fire rate is emission frequency, shot interval is seconds between events, and reload is the empty-clip refill duration. Ballistic uses one-third of the former 0.75-second interval, Laser remains 0.75 seconds, Orb uses 1.25 seconds, and Missile independently uses 0.375 seconds (2× Laser's current rate).
-- Player owns the manual Missile clip. Each Missile capsule adds one round up to 12, an empty clip reloads in a fixed 12 seconds, and keyboard/mouse Player 1 fires with E. No automatic missile firing or new controller binding.
-- Ballistic, Laser, and Orb projectiles use only their owner's valid live lock at the shared 0.3 missile homing strength.
-- Held primary fire discharges the clip at the established cadence without burst grouping.
-- Adventure is playable, while shared runtime behavior remains in the shared owners rather than menu/rendering code.
-
-## 1) Workflow Expectations
-
-For refactor work, follow the evidence-gated process in
-[`REFACTOR_WORKFLOW.md`](REFACTOR_WORKFLOW.md). In particular, reconcile the
-current contract and establish a correctness baseline before selecting a
-structural or performance change. Treat its candidate list as a re-rankable
-backlog, not an approved roadmap.
-
-### Default Approach
-
-1. Inspect the smallest relevant code/test bundle.
-2. Identify the authoritative owner and any derived indexes or presentation consumers.
-3. Make the smallest complete edit.
-4. Run a syntax/static check and focused tests where practical.
-5. State expected in-game behavior and quick verification steps.
-
-### Default Diagnostic Order
-
-For gameplay defects, inspect in this order:
-
-1. authoritative match/entity owner
-2. update, collision, damage, or transition rule
-3. spawn/composition/input path
-4. derived indexes or world-rule selection
-5. camera, HUD, audio, or menu presentation
-
-For startup failures, begin with `main.js`, `game.js`, imports, `package.json`, and the browser console. Do not begin with CSS unless evidence points to overlay/input routing.
-
-For Experimental defects, also trace:
-
-**area definition → room membership/index → active-area filter → collision/render/audio consumer**
-
-For hit/death/reward defects, trace:
-
-**collision → `hitTarget` / `resolvePlayerDamage` → collection mutation/progression → respawn/replacement → VFX/audio/HUD**
-
-## 2) Current Architecture Rules
-
-### 2.1 Runtime Composition and Frame Flow
-
-`main.js` creates `Game` on `window.load` and calls `game.start()`.
-
-`Game` owns bootstrap, assets, screens/modes, match collections, input coordination, update/collision ordering, camera/HUD/audio composition, and cross-entity outcomes.
-
-The practical frame order is:
-
-1. Read keyboard, mouse, and gamepad input.
-2. Update living players and NPC intent.
-3. Update asteroids, hazards, projectiles, and effects.
-4. Apply Experimental wall and room coordination when active.
-5. Resolve collisions and authoritative outcomes.
-6. Process death, Arcade reconciliation, respawns, and camera targets.
-7. Render world, entities, HUD, menus, aim-lock feedback, and presentation effects.
-
-### 2.2 State Ownership
-
-| Owner | Owns |
+| Owner | Responsibility |
 | --- | --- |
-| `Game` (`game.js`) | Mode/screen state, canonical entity collections, arena options, spawning, collision outcomes, rewards, damage/death/respawn, Arcade wave state, Experimental session/rooms/doors/index coordination |
-| `Player` (`entities/player.js`) | Position/velocity/aim, local/NPC control state, lock state, capsules, weapon/evolution state, XP/level upgrades, HP, shields/recharge, score/streak data |
-| `Asteroid` (`entities/asteroid.js`) | Tier, movement, radius, rotation, hit/destruction state |
-| `SpaceDebris` / `Satellite` (`entities/hazards.js`) | Hazard movement, hit state, XP identity, satellite firing cadence |
-| `Projectile` (`entities/projectile.js`) | Position/velocity, lifespan, owner, distance cap, weapon flags, missile fallback target, orbital/tentacle state |
-| `physics.js` | Stateless Newtonian, wrapping, collision, closest-point, swept-wall, slide, and reflection helpers |
-| `world/experimental_rooms.js` | Immutable Experimental area topology, geometry, entrances, progression metadata, and collision categories |
-| `camera.js` | Wrapped or direct/room camera transforms; no match truth |
-| `ui/hud.js`, `audio_manager.js`, `index.html` | Presentation and intent dispatch only |
+| `main.js` | Browser bootstrap and application initialization |
+| `Game` (`game.js`) | Canonical match collections, session/screen flow, input coordination, encounter state, spawning, room transitions, authoritative combat/reward/death outcomes and transactions |
+| `Player` (`entities/player.js`) | Movement, aim/locks, HP/shields, XP/levels, Scrap, ammo/reload, weapon selection and purchases, ship upgrades, utility ownership and runtime state |
+| `Projectile` (`entities/projectile.js`) | Flight, owner identity, live-lock steering, lifetime and projectile-specific state |
+| Entity modules (`entities/`) | Entity-local movement, identity, lifetime and behavior; `Game` coordinates cross-entity outcomes |
+| `physics.js` | Stateless mathematical and collision helpers |
+| `world/experimental_rooms.js` | Immutable Adventure area topology, entrances, walls and semantic roles |
+| Spatial/area indexes | Derived acceleration structures; reconcile with canonical collections |
+| `persistence/experimental_profiles.js` | Profile storage, normalization and schema compatibility; consume authoritative snapshots |
+| `index.html`, `ui/hud.js`, `camera.js`, `audio_manager.js` | Presentation and input intent; no independent gameplay truth |
 
-Do not mirror capsules, HP, shields, levels, room membership, active-area truth, or arena options in DOM attributes, HUD caches, audio state, or camera state.
+Classify introduced state as authoritative, derived runtime state, derived/indexed acceleration data or presentation-only state. Prefer existing world-rule and population seams where applicable; avoid scattering ad hoc mode comparisons or duplicating geometry, eligibility or pricing rules in UI code.
 
-### 2.3 State Categories
+## 4. Standard workflow
 
-- **Authoritative state** — canonical live match/entity data that determines gameplay; one owner only.
-- **Derived indexes** — Experimental per-area entity sets used to accelerate candidate lookup. They must reconcile with canonical arrays and never become an alternate source of truth.
-- **Derived runtime state** — speed display, minimap coordinates, camera target, valid-lock visibility, population counts.
-- **Presentation-only state** — menu focus, cursor art, overlay timing, VFX animation, audio playback.
+1. Identify the requested behavior and the relevant design/architecture contract.
+2. Inspect the smallest relevant code/test bundle; follow actual runtime call paths.
+3. Locate the authoritative owner and downstream consumers. If behavior and tests disagree, classify the difference before editing: implementation bug, stale test, stale documentation, dormant legacy code or unresolved design decision.
+4. Make the smallest complete correction or feature slice. Add focused regression coverage for behavioral changes. Do not change production mechanics simply to satisfy an outdated test.
+5. Validate syntax, focused tests and broader affected tests; run the production build and a relevant browser smoke check for startup, input, assets, rendering or UI changes. Use the verification commands below.
+6. Update only affected live documentation when a change alters a documented contract. Preserve historical records as historical.
+7. Report file paths, changed methods or sections, ownership rationale, expected in-game behavior, tests/build actually run, known failures and quick manual verification steps.
 
-UI may dispatch intent and read state; it must not grant rewards, resolve damage, transfer rooms, or apply mode rules.
+### Verification commands (repository root)
 
-### 2.4 Shared Gameplay Boundaries
+```sh
+npm ci
+node --check path/to/changed.js
+node --test test/relevant-file.test.js
+node --test
+npm run build
+npm run dev
+npm run preview
+```
 
-- `Player` plus `physics.js` own Newtonian movement. Standard modes wrap; Experimental passes `worldRules.wrap === false` and lets wall coordination own boundaries.
-- `Game.handleFire()` coordinates projectile insertion; `Player.fire()` defines weapon output.
-- `Game.checkCollisions()`, `Game.hitTarget()`, and missile/AoE detonation methods own authoritative combat outcomes.
-- `Game.resolvePlayerDamage()` resolves spawn immunity, shield consumption, HP loss, and confirmed death in that order.
-- Base HP is five. XP level gains increase maximum and current HP by one.
-- HP recharges to full after its configured delay; shields recharge one charge at a time according to Arena Options.
-- Shield level upgrades add one maximum charge and grant one current charge.
-- Respawn restores HP, movement state, brief immunity, and configured starting shield charges without erasing match-local shield capacity.
-- Ballistic Base Gun, Antigun, and Double projectiles receive independent world-width travel caps. Lasers, missiles, and transformation-specific projectiles remain uncapped by that system.
-- Asteroids remain lethal cover and split Large → Medium → Small.
-- Debris and satellites grant configured XP but no capsules.
-- Enemy ship kills grant a capsule and score/streak progression; NPC kills also grant XP based on NPC level.
-- Death clears capsule/temporary weapon state. Hardcore rules also reset level progression.
+Use the repository lockfile and existing Node/Vite toolchain. `npm ci` is for a clean dependency install; development and preview servers are separate interactive checks. There is no `npm test` script in the reviewed manifest. Do not hard-code a historical test count as an acceptance criterion. Record actual counts and distinguish pre-existing failures from introduced failures.
 
-### 2.5 Modes
+## 5. Diagnostic routing
 
-#### Local PvP
+- Startup/build: `main.js`, `game.js`, `index.html`, imports, `package.json`, `vite.config.mjs`, browser console and built assets.
+- Movement/input/aim: `entities/player.js`, `physics.js`, `game.js`; include touch and controller paths when affected.
+- Projectiles and weapons: `Player.fire()`/missile emission, `Projectile` flight, `Game` insertion/collision; keep owner locks isolated.
+- Damage, HP, shield, rewards, death and respawn: trace collision → `Game.hitTarget()` / `resolvePlayerDamage()` → confirmed outcome → canonical collection and progression updates → persistence → HUD/audio/VFX.
+- Adventure geography: area definition → membership and derived indexes → collision/active-area queries → camera, HUD and audio consumers.
+- Shops, Scrap and encounter progression: `Game` eligibility/transaction methods, `Player` state, area roles, persistence, then DOM/HUD.
+- Visual/audio bugs: check whether the underlying event/state is correct before changing presentation.
 
-Uses the standard wrapped world, shared arena populations, shared damage/progression systems, and normal respawn flow. Transformations are enabled. Solo Arena is unsupported; its menu graphic is presentation-only.
+## 6. Refactoring and legacy cleanup
 
-#### Arcade Mode
+Follow [REFACTOR_WORKFLOW.md](REFACTOR_WORKFLOW.md). Preserve single destruction/reward, collision ordering, same-frame canonical removal, aim-lock clearing, derived-index cleanup and stale-session guards. Do not delete dormant code, assets or compatibility fields based only on an old name; inspect imports, callers, tests, saved data and build/runtime references first. When replacing a legacy subsystem, preserve its intended behavior and verify both development and production execution before removing the old files.
 
-- Separate `ARCADE` game state with exactly four immutable outer walls and no wrapping.
-- One human player with a random palette color.
-- Transformations are disabled.
-- Hardcore progression reset is always active.
-- NPC waves scale as 1 level-1 bot, 2 level-2 bots, and so on through the eighth wave.
-- After reaching eight concurrent NPCs, each replacement increases sequentially from level 9 onward.
-- The human has one life; death produces the Arcade game-over summary instead of respawning.
-- NPC deaths eliminate them and feed wave reconciliation.
+## 7. Documentation maintenance
 
-#### Experimental Mode
-
-- Separate `EXPERIMENTAL` game state and cleanup/session lifecycle.
-- Nine full-size combat rooms connected by eight progression hallways and three persistent shortcut hallways.
-- Combat room `n` owns `n` NPCs at level `n` and independently resolves the same Arena Options population targets.
-- Hallways have no persistent population and purge transient environment/projectile state on human entry.
-- Movement is bounded by thick wall segments rather than wrapped.
-- Human ships may pass entrances and commit area membership after doorway clearance; NPCs and large bodies are confined/deflected; projectile representations terminate at blockers; small asteroids can be environmentally destroyed and replaced.
-- Cross-room targeting, collision, blast, and spatial audio are filtered by current area, with narrow doorway adjacency exceptions for genuine human/environment contact. Selective simulation and rendering also include nearby combat rooms while a human is within the configured hallway activity depth.
-- Canonical arrays remain authoritative; per-area indexes accelerate room-local queries.
-- Rooms without a human skip expensive NPC targeting/firing, satellite shots, VFX updates, and spatial audio.
-- Rendering includes active-area entities plus only current/connected-area walls intersecting the viewport, using a documented cull margin.
-- Camera and minimap use direct room/area coordinates. Cleanup restores wrapped camera behavior for standard modes.
-- Confirmed area transitions preserve temporary bonuses, shield state, and general progression.
-- Experimental human death preserves profile progression, rebuilds run-scoped world state, and respawns the player at the center of Sector 1.
-
-### 2.6 Arena Options
-
-`Game` owns shared option values and application paths:
-
-- asteroid density
-- debris density
-- satellite density
-- starting shield charges
-- shield recharge rate
-- bot aggression
-- hardcore mode
-- cursor style and control presentation preferences
-
-`getArenaPopulationTargets()` is the shared population resolver. Experimental applies those targets independently to every combat room; standard modes apply them globally.
-
-### 2.7 Presentation Responsibilities
-
-Use these terms consistently:
-
-- Splash Screen
-- Menu Screen
-- Solo Arena Screen
-- Local PvP Arena Screen
-- Arcade Mode / Arcade Game Over
-- Experimental Screen / Experimental Mode
-- Options Screen / Arena Options
-- In-game Pause Menu
-
-`index.html` owns DOM layout and controls. `game.js` owns transitions and rules invoked by those controls. The pause menu floats over play and does not pause simulation.
-
-## 3) File Inspection Heuristics
-
-| Problem | Inspect first |
-| --- | --- |
-| Menu, mode buttons, screen transitions, Arena Options | `index.html`, `game.js`, then `main.js` |
-| Thrust, braking, aim, controls, NPC motion | `entities/player.js`, `physics.js`, then `game.js` |
-| Aim lock or missile targeting | `game.js`, `entities/projectile.js`, `entities/player.js` |
-| Projectile output/travel cap | `entities/player.js`, `entities/projectile.js`, `game.js` |
-| HP, shields, recharge, level upgrades | `entities/player.js`, `game.js`, `ui/hud.js` |
-| Arcade waves/game over | `game.js`, Arcade DOM in `index.html`, `test/arena-leveling.test.js` |
-| Experimental topology/population | `world/experimental_rooms.js`, `game.js`, Experimental tests |
-| Experimental walls/doors/room transfer | `physics.js`, `world/experimental_rooms.js`, `game.js` |
-| Experimental performance/culling | `game.js`, `camera.js`, `ui/hud.js`, performance/minimap tests |
-| Asteroid tiers/collision | `entities/asteroid.js`, `physics.js`, `game.js` |
-| Debris/satellite behavior/rewards | `entities/hazards.js`, `game.js`, `entities/projectile.js` |
-| Audio/HUD incorrect after an event | authoritative event owner first, then `audio_manager.js` / `ui/hud.js` |
-| Vite/import startup failure | `package.json`, `main.js`, `game.js`, browser console |
-
-## 4) Code Change Output
-
-When reporting a code change, include:
-
-- file path
-- method/section changed
-- why it belongs at that ownership seam
-- expected in-game behavior
-- focused tests or quick debug checks
-
-Provide exact replacements for small edits. Provide a full file only when edits span multiple regions or the user requests it.
-
-After each completed slice, state what is complete, expected behavior, tests run, and likely failure points to check quickly.
-
-## 5) Refactors
-
-Suggest a refactor only when current structure blocks progress, the same ownership problem recurs, or shared/Experimental branches have become unsafe to maintain.
-
-Before a broad refactor:
-
-1. identify the concrete wrong seam
-2. propose the smallest viable extraction
-3. explain why an ordinary slice is insufficient
-4. ask before implementing
-
-Do not refactor for theoretical purity alone. In particular, do not extract Experimental indexes or world rules into alternate canonical state.
-
-## 6) Gameplay Philosophy
-
-Zorka is driven by intuitive Newtonian flight, momentum, tactical cover, risk/reward progression, and readable escalation.
-
-Core loop:
-
-- Fly with inertia and counter-thrust to brake.
-- Fight ships and navigate lethal asteroid/hazard fields.
-- Gain XP from hazards and NPCs; gain capsules from ship kills.
-- Choose Projectile, Speed, or Shield level upgrades and spend capsule stacks on stronger temporary capabilities.
-- Use spacing, angles, locks, cover, shields, and HP recovery to survive.
-
-Mode-specific expression:
-
-- Standard arenas emphasize reusable sandbox combat.
-- Arcade emphasizes one-life escalating survival.
-- Experimental emphasizes room progression, bounded spaces, doorway traversal, and room-local simulation.
-
-Priority:
-
-**clarity > cleverness**
-
-**ownership > convenience**
-
-**shared entity/rule contracts > mode forks**
-
-**canonical state > derived indexes**
-
-**incremental progress > large refactors**
+Keep this guide stable and concise. Put mutable tuning values and current runtime details in the technical reference, not the permanent hard rules. Put intended player experience in `GAME_DESIGN.md`. If a document disagrees with the implementation and history, explicitly reconcile it rather than adding another contradictory rule. Do not promote old Arcade or multi-sector designs into RPG requirements without developer approval.

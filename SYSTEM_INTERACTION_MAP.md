@@ -1,15 +1,62 @@
-# Zorka RPG — System Interaction Map
+# Zorka-RPG — System Interaction Map
 
-## Active routes
+Active runtime reference; read with [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md). Arrows below describe data/intent flow, not permission to add duplicate state. Legacy `EXPERIMENTAL` identifiers refer to Adventure.
 
-`main.js` → `new Game()` → splash → main menu → **Adventure** or **Options**. Arcade, Arena, and Local PvP artwork is disabled, unfocusable, and excluded from mouse, keyboard, and gamepad menu activation. Adventure uses the legacy internal `EXPERIMENTAL` identifier.
+## Startup and screen flow
 
-## Gameplay flow
+`index.html` module entry → `main.js` window load → `new Game('game-container')` → `Game.start()` → assets/splash → main menu → Adventure profile selection → Adventure, or Options.
 
-Input → `Player.update()` applies aim-relative Newtonian movement at human `1.0` or NPC `0.8` coefficient. Held primary intent → `Game.handleFire()` → `Player.fire()` consumes Player-owned clip ammunition at the family shot interval (Ballistic `0.25s`, Laser `0.75s`, Orb `1.25s`). Empty primary clips reload after 7 seconds. **E** → `Game.handleMissileFire()` → `Player.fireMissile()` checks unlock, Player-owned ammunition, independent `0.375s` shot eligibility (2× Laser's current rate), and the fixed 12-second empty-clip reload.
+Arcade, Arena and Local PvP artwork is noninteractive. Do not wire old routes back in simply because old handlers/tests remain. Profile selection/create/play/delete actions are Game-owned; storage goes through `ExperimentalProfileStore`.
 
-`Player.fire()` → generic `Projectile` → canonical `Game.projectiles` → projectile update and current-area wall resolution → `Game.checkCollisions()` → authoritative damage/reward/death. Ballistic projectiles (Base Gun, Double, Antigun) and distinct Orb projectiles read only `owner.lockedAimTarget` and steer at the shared `MISSILE_HOMING_TURN_RATE × 0.3` when it remains valid; Laser and Missile remain separate families. HUD ammo/reload and expanding Speed cubes are derived every frame from Player-owned state.
+## Input → movement and weapons
 
-## Adventure world
+Keyboard/mouse, controller and touch → Game input coordination → normalized Player intent → `Player.update()` / movement and aim → stateless physics and world constraints → canonical position/velocity → camera, HUD, audio and rendering.
 
-`world/experimental_rooms.js` creates immutable Sector 1 plus four small terminal Sector 0 areas connected through left, top, right, and bottom wall openings. Each entrance changes human area membership in either direction, blocks non-human collision categories, and ends at a solid dead end. Semantic metadata identifies Weapons, Utility, Ship Modification, and The Space Bar; `Game` routes all four interactions to their menus. A Space Bar round transaction spends Player-owned Scrap, advances Player-owned RPG level, increments the Game-owned encounter NPC target, and invokes ordinary-NPC population reconciliation. Specters remain canonical NPC-like Players for movement and combat, but are excluded from ordinary population counts and expire canonically after their entity-owned lifetime. `Game.setupExperimentalPopulations()` creates one human and one baseline Sector 1 NPC. Confirmed ordinary NPC death removes the dead canonical entity, awards normal outcomes once, and reconciles the living population to the current encounter target through the shared NPC spawn helper. `experimentalSessionId` remains the existing stale-callback guard.
+Held primary intent → `Game.handleFire()` → `Player.fire()` → Player-owned eligibility/clip/timer → canonical projectile insertion → `Projectile` flight → area-aware wall/collision checks → authoritative Game outcome. Manual E Missile intent → Game missile dispatch → `Player.fireMissile()` → independent unlock/ammo/shot/reload eligibility → projectile insertion. Manual reload routes to the requested living human's eligible channels. Projectile homing reads the owning player's valid lock; Missile fallback remains projectile-owned. HUD reads ammo and timers, not a separate timer system.
+
+On blur, visibility change, modal transition or death, use existing input/lock reset paths as applicable. For browser-default suppression, preserve the original events for game handlers; do not accidentally prevent text editing or install duplicate global listeners.
+
+## World → areas → entities
+
+`world/experimental_rooms.js` immutable geometry/roles → Game initializes Sector 1 and four terminal Sector 0 areas → spawn/setup → canonical entity arrays → derived area/spatial indexes → candidate queries → collision/render/minimap/audio consumers.
+
+The human can traverse a connected entrance in either direction; terminal dead ends have no onward destination. Area/collision-category rules determine what may cross. Update authoritative membership before derived indexes; do not add duplicate geometry in presentation.
+
+Encounter state (`Game`) → desired ordinary NPC count/level → ordinary NPC spawn/reconciliation → canonical players and indexes. Confirmed ordinary NPC death → canonical removal → reconcile target. Specters and Spraaks are special categories, excluded from ordinary population; preserve their own lifetime/behavior and reward rules.
+
+## Combat → progression and feedback
+
+Collision or valid attack → `Game.hitTarget()` / `resolvePlayerDamage()` → spawn protection/shield/HP outcome → confirmed death if eligible → clear invalid aim locks, resolve reward exactly once and remove or schedule respawn → reconcile canonical state and indexes → persistent progression snapshot as appropriate → VFX/HUD/audio.
+
+Confirmed damage drives combat music state; player health drives critical feedback. Presentation reads results and cannot award XP, change HP or determine death. Environmental destruction, ordinary NPC rewards, Specter rewards and Spraak rewards are separate paths. Scrap debris collection is a human-overlap pickup → Player Scrap, not a damage or aim-lock event. Lifetime expiration removes entities/index entries without a combat reward.
+
+## Economy → purchases → encounter escalation
+
+Human room membership + semantic area role → Game interaction intent (Space in the current keyboard route) → eligible modal and offer → verify area, ownership/tier/cap and Scrap → atomic commit → Player-owned purchase/equipment/utility state → profile save → menu/HUD refresh.
+
+The Space Bar is a special transaction: `handleSpaceBarRoundIntent()` spends Scrap, increments Game-owned encounter `npcLevel`, reconciles ordinary population and saves. It does not directly grant a Player RPG level. Weapons, Utility and Ship Modification purchases mutate the corresponding Player-owned progression state. Failed transactions do not mutate gameplay state. Free primary selection is distinct from a paid weapon purchase.
+
+Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets/world as required → derived feedback. Keep cooldowns and ownership consistent through death; for Scrap Magnet, Game redirects eligible debris using Player's 10-length range and held intent, then normal pickup handles collection.
+
+## Human death → recovery → persistence
+
+Confirmed human death → Game captures pre-death Scrap into `pendingSpecterRecoveryScrap` → clears Player Scrap → saves authoritative progression/encounter snapshot → resets transient life/world state → return to Sector 1 → spawn one respawn Specter with `specterRecoveryScrap` → clear pending value.
+
+Rewarded respawn Specter kill → `floor(specterRecoveryScrap * 0.1)` debris at death position; other Specters derive the same fraction from current human Scrap. No Specter XP and no duplicate reward. Expiration/removal follows canonical/index cleanup rather than the rewarded kill path.
+
+Game coordinates `Player.getPersistentProgressionSnapshot()` plus encounter and compatibility fields → `ExperimentalProfileStore` normalization/localStorage. Loading reverses the flow: stored snapshot → normalize → Player applies owned progression and Game restores encounter state → rebuild runtime world. No DOM-derived save state; no transient entity/index serialization as a second world owner.
+
+## Verification seams
+
+| Flow | Focused test references (under `test/`) |
+| --- | --- |
+| Startup/profile controls | `startup-runtime.test.js`, `rpg-save-toast-damage.test.js` |
+| Topology and ordinary population | `adventure-single-sector.test.js`, `spatial-hash.test.js` |
+| Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
+| Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
+| Economy and persistence | `sector-0-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
+| Specter/Spraak lifecycle | `specter-lifetime-population.test.js`, `spraak.test.js` |
+| Utility state and range | `utility-abilities.test.js` |
+| Audio and damage feedback | `combat-music.test.js`, `player-health.test.js`, `progression-feedback.test.js` |
+
+Test filenames may retain historical terminology. Inspect actual assertions and history; a file name is not an active mode contract. Run broader tests when changing shared seams and exercise the relevant Adventure browser path in development and production when input, UI or assets change.

@@ -1,176 +1,93 @@
-# Zorka Refactor Workflow
+# Zorka-RPG — Refactor Workflow
 
-This workflow governs refactor audits and implementation cycles. It supplements
-the ownership and gameplay rules in `AGENTS.md`; it does not replace them.
+This evidence-gated process supplements [AGENTS.md](AGENTS.md). Use it for structural changes, legacy cleanup and performance work. Do not turn a small ordinary feature or bug fix into a comprehensive refactor. Historical Arcade/multimode scenarios are not current RPG acceptance requirements.
 
-## Current Contract (2026-08-21 audit)
+## 1. Reconcile the current contract
 
-- **Supported runtime modes:** Solo Arena, Local PvP Arena, Arcade Mode, and
-  Experimental Mode are exposed by the UI and composed by `Game`. Experimental
-  now includes persistent profiles, shortcuts, and New Game Plus behavior.
-- **World rules:** dependency-free `world_config.js` owns the immutable 1920 x
-  1080 design size and 17280 x 9720 standard world dimensions. Standard modes wrap. Experimental uses
-  `getWorldRules()` to select bounded, area-aware movement over immutable
-  topology from `world/experimental_rooms.js`.
-- **Gameplay ownership:** `Game` owns canonical match collections and
-  cross-entity outcomes; entities own persistent entity state; `physics.js`
-  remains stateless; Experimental area indexes are derived; UI, camera, audio,
-  and rendering consume state without owning gameplay truth.
-- **Intentional behavior:** Arcade is one-life and forces Hardcore behavior.
-  Transformations are unavailable in Arcade and Experimental. Experimental
-  retains profile progression while rebuilding run-scoped world state after a
-  human death, and its shortcuts add doorway geometry beyond the original
-  linear route.
-- **Legacy/dormant behavior:** online multiplayer is not active, its UI and
-  `Game` runtime entry points have been removed, `Game.network` is intentionally
-  `null`, and `network_manager.js` is retained as isolated legacy source.
-- **Material unresolved questions:** none remain in the automated correctness
-  suite. Vite is explicitly declared as a development dependency in both
-  package manifests, but installing it still requires registry access or a
-  populated npm cache before the build can be verified in a clean environment.
+Compare the affected implementation, active UI, tests, build configuration, live architecture/design documentation and relevant Git history. Classify disagreements as implementation bugs, stale tests, stale documentation, dormant/legacy behavior or unresolved product decisions. Resolve the smallest relevant ambiguity before changing structure; ask the developer about a material design choice rather than choosing a new mechanic unilaterally.
 
-### Baseline evidence
+Current scope: Adventure is the sole gameplay route and Options is the supported configuration route. The bounded world is Sector 1 plus four terminal Sector 0 locations. Preserve shared entity contracts, persistent progression, Game-owned encounters and canonical collections, derived indexes, and presentation/authority separation. Retained legacy mode code or tests do not imply those modes should be enabled. See [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md) for the current technical reference.
 
-- `node --test` discovers 257 tests: all 257 pass.
-- The two former leveling/speed failures were stale tests. Repository history
-  shows deliberate changes that doubled base thrust and capped NPC Projectile
-  upgrades at five; the focused leveling suite now represents both current
-  contracts and passes all 20 tests.
-- Three former Experimental UI/profile failures were stale tests left behind by
-  the deliberate notebook-art menu and persistent-profile flow. Their assertions
-  now follow the accessible Adventure control, profile actions, and current HUD
-  helper copy without changing presentation or gameplay behavior.
-- The former Sector 9 population failure was a stale hard-coded aggression
-  value. Its test now reads the immutable BBG encounter configuration and still
-  verifies that Arena Options cannot redirect the seven fixed defenders.
-- The final nine failures were stale expectations superseded by intentional
-  balancing, shortcut, active-area, materialization, and world-loop changes.
-  Tests and architecture guidance now agree that Experimental preserves
-  temporary bonuses across area transitions, rebuilds the world and returns the
-  human to Sector 1 after death, renders nearby combat rooms within hallway
-  activity depth, includes shortcut blockers in room-local wall queries, fades
-  materialization tint during its final second, and launches missiles at the
-  named 1.8 speed multiplier.
-- The build configuration now declares Vite 8.1.5 in `package.json` and locks
-  it in `package-lock.json`. In the current audit environment, `npm ci
-  --offline` cannot install it because the package tarball is not cached, so a
-  clean build remains an environment-limited verification item rather than a
-  manifest disagreement.
-- No performance optimization is approved from this audit. Performance work
-  remains blocked on a reproducible browser baseline after correctness and
-  build configuration are trustworthy.
+## 2. Establish correctness and a build baseline
 
-## 1. Reconcile the contract
+Record the exact branch/commit, relevant local changes, dependency installation status and results of the existing focused/broad suite and production build. For a clean environment use `npm ci`; use `node --test` for the full Node test suite and `npm run build` for Vite. Do not rely on historical test counts. Note browser/registry/environment limitations explicitly.
 
-Before planning a refactor, compare implementation, architecture/agent
-documentation, tests, exposed UI/modes, and build/runtime configuration.
-Classify every disagreement as an implementation bug, stale test, stale
-documentation, dormant/legacy behavior, or unresolved product decision. Only a
-decision that materially changes architecture should block unrelated work.
+For each relevant failure:
 
-Update the Current Contract above when evidence changes. Do not start structural
-or performance work while the affected behavior is ambiguous.
+1. Identify the asserted behavior and actual outcome.
+2. Compare implementation, current design and commit history.
+3. Decide whether the test or implementation is stale or incorrect.
+4. Make the smallest justified correction, preserving intentional mechanics.
+5. Run the focused test and broader suite affected by the seam.
+6. Verify affected browser behavior in development and production as appropriate.
 
-## 2. Establish correctness
+Do not weaken a regression assertion merely to obtain a pass. Proceed with structural work only when the affected behavior is understood, remaining unrelated failures are documented, and relevant execution/build behavior is trustworthy.
 
-Run the existing suite and, for each failure:
+At the documentation review snapshot `2fd424c`, the previously reported 227/229 result included two stale tests (Specter pre-death Scrap recovery and Scrap Magnet range) and a Rosebud production packaging warning. Recheck the current branch: these are baseline findings, not permanent expected failures. See the technical overview for the evidence and intended behavior.
 
-1. identify the asserted behavior;
-2. compare it with implementation and documented intent;
-3. decide whether the test or implementation is stale or incorrect;
-4. make the smallest justified correction;
-5. rerun the focused test; and
-6. rerun the broader suite affected by the seam.
+## 3. Establish performance evidence if performance is a goal
 
-Proceed only when relevant tests represent intended behavior, remaining failures
-are documented and unrelated, and the project builds and launches.
+Do not choose an optimization from static inspection alone. Reproduce relevant Adventure browser scenarios using comparable hardware, browser settings, viewport, encounter level, camera state and gameplay conditions. Examples:
 
-## 3. Establish performance evidence
+| Scenario | What to observe |
+| --- | --- |
+| Fresh Sector 1 combat | Ordinary control, movement responsiveness and baseline frame time |
+| Higher encounter level | NPC targeting, population reconciliation, entity counts |
+| Projectile/missile-heavy combat | Collision queries, projectile lifetime, detonation ordering |
+| Dense asteroid/satellite/Scrap scene | Spatial queries, destruction/replacement, collection and GC |
+| Sector 0 entrance and menu traversal | Area transition/collision, modal input, camera/minimap and return to combat |
+| Death and world rebuild | Cleanup, stale callbacks, profile continuity and recovery Specter handoff |
+| Touch/controller where relevant | Input response, HUD intent priority and held-state release |
 
-Do not choose an optimization from static inspection alone. Use reproducible
-browser scenarios for ordinary Solo play (the control), projectile-heavy and
-missile-heavy combat, dense hazards, Experimental doorway and populated-room
-combat, and Local PvP split-screen rendering.
-
-For each relevant scenario, record approximate entity counts, average and worst
-frame time, visible hitching, allocation/GC behavior where practical, and the
-hottest profiled functions. Reuse the same scenario for every before/after
-comparison; do not build a benchmark framework unless existing browser tools
-are insufficient.
+Record approximate entity counts, average/worst frame time, visible hitching, allocation/GC behavior where practical and the hottest profiled functions. Repeat the same relevant scenario before/after. Use existing browser tools before building custom benchmark infrastructure. If reproducible profiling is unavailable, describe the limitation and avoid claiming a performance improvement.
 
 ## 4. Maintain and re-rank a candidate backlog
 
-Each candidate records:
+For each candidate record the problem and concrete evidence; category (correctness, architecture, performance, readability or maintainability); separate 0–5 performance/readability/modularity benefit estimates; 0–5 risk; effort (XS/S/M/L/XL); confidence (measured/strongly evidenced/plausible/speculative); dependencies; and stop condition.
 
-- **Problem** and concrete **Evidence**
-- **Category:** correctness, architecture, performance, readability, or
-  maintainability
-- **Benefit:** separate 0-5 Performance, Readability, and Modularity values
-- **Risk:** 0-5
-- **Effort:** XS, S, M, L, or XL
-- **Confidence:** measured, strongly evidenced, plausible, or speculative
-- **Dependencies**
-- **Stop condition:** evidence that makes the change unnecessary
+At the start of each cycle, re-rank by correctness risk, measured performance impact, benefit-to-risk, coupling reduction, cognitive-load reduction and effort, in that order. Prefer work that enables better evidence. A prior ranking is not an approved roadmap. Defer candidates without sufficient benefit.
 
-At the beginning of each cycle, re-rank using correctness risk, measured
-performance impact, benefit-to-risk ratio, coupling reduction, cognitive-load
-reduction, and effort—in that order. Prefer work that unlocks later evidence.
-Never treat a previous ranking as permanent or the backlog as an approved
-roadmap.
+## 5. Plan only the next one to three related slices
 
-## 5. Plan only the next one to three slices
+For each slice specify:
 
-For the next small group of related changes, define:
+- Goal: the actual problem and evidence.
+- Ownership seam: canonical owner, dependencies, derived state and consumers.
+- Invariants: behavior, ordering, saved data, controls and presentation that must remain unchanged.
+- Success criteria: observable improvement.
+- Verification: syntax/import checks, focused and broader tests, build and specific browser scenarios; profiler comparisons when relevant.
+- Stop/rollback condition: evidence requiring revision or abandonment.
 
-- **Goal** — the specific problem being addressed
-- **Ownership seam** — the authoritative owner or boundary changing
-- **Invariants** — behavior and ordering that cannot change
-- **Success criteria** — the observable improvement
-- **Verification** — focused/broad tests, browser checks, scenarios, and
-  profiler measurements
-- **Rollback/stop condition** — evidence requiring abandonment or reversion
-
-For lifecycle changes, explicitly preserve single destruction, same-frame
-removal, missile detonation ordering, aim-lock clearing, derived-index cleanup,
-and canonical collection authority.
+Ask before a broad refactor. Preserve single destruction, single reward, same-frame removal, missile detonation ordering, aim-lock cleanup, area-index synchronization, canonical collection authority and stale-session guards. For persistence, preserve supported schema/slots and distinguish persistent from transient state.
 
 ## 6. Implement and verify one slice
 
-Make the smallest complete edit and avoid unrelated cleanup. `Game` remains the
-match coordinator unless a responsibility is deliberately extracted; entities
-retain entity state; physics remains stateless; indexes remain derived; and
-presentation never gains gameplay truth.
+Make the smallest complete edit at the authoritative ownership seam. Do not introduce unrelated cleanup or duplicate canonical state. Keep `Game` as the match coordinator unless a justified extraction is explicitly approved; entities own entity state, physics stays stateless and presentation consumes gameplay truth.
 
-Before evaluating improvement, run syntax/import checks, the build, focused
-tests, broader tests affected by the seam, and the smallest in-game scenario
-that exposes both expected behavior and likely regressions. Stop if correctness
-is uncertain.
+For legacy cleanup, audit all references (including HTML, dynamic imports, assets, tests, browser globals, persisted fields and production bundle). Preserve behavior before deleting files. For input or browser-default handling, test right-click gameplay, drag suppression, editable/intentional-selection exceptions, menu actions, touch and startup initialization in development and production. Check for missing-file requests and new console errors.
 
-## 7. Evaluate performance changes
+Run applicable checks:
 
-When performance is a goal, rerun the exact baseline scenario and compare frame
-time, allocation/GC behavior, hot-function time, and relevant throughput:
+```sh
+node --check path/to/changed.js
+node --test test/relevant-file.test.js
+node --test
+npm run build
+```
 
-- **Clear improvement:** keep it if complexity is acceptable.
-- **Neutral:** keep it only for an independently sufficient readability or
-  modularity benefit.
-- **Regression:** revert or revise it.
-- **Inconclusive:** gather better evidence; do not stack more optimization on
-  top.
+Use `npm run dev` and `npm run preview` separately to exercise relevant browser behavior. Record what actually ran and what could not be verified. Stop if correctness is uncertain; do not stack further refactors on an unverified slice.
+
+## 7. Evaluate changes
+
+For performance work, rerun the same baseline and compare frame time, allocation/GC, hot-function time and relevant throughput.
+
+- Clear improvement: retain if complexity and correctness are acceptable.
+- Neutral: retain only for independently sufficient readability or modularity benefit.
+- Regression: revise or revert.
+- Inconclusive: collect better evidence; do not stack additional optimizations.
+
+For non-performance refactors, evaluate the stated ownership/readability benefit and verify unchanged behavior. Avoid implying that architectural cleanup automatically makes the game faster.
 
 ## 8. Reassess and document
 
-After every accepted slice, re-rank the backlog. Check whether the next suspected
-hotspot remains hot, whether the slice removed another problem, whether a larger
-bottleneck appeared, and whether added complexity invalidates a planned
-abstraction.
-
-Update only the smallest relevant architecture documentation. Describe current
-ownership, dependency direction, behavioral contracts, derived structures,
-removed legacy behavior, and real module boundaries—never speculative future
-architecture.
-
-The process is complete when contracts are trustworthy, measured performance is
-acceptable, ownership and dependency direction are clear, and modules are
-cohesive without unnecessary abstraction. It is valid to leave candidates
-unimplemented.
+After each accepted slice, re-rank the backlog. Check whether the suspected hotspot or ownership problem still exists, whether new coupling appeared and whether proposed abstractions remain justified. Update only affected live documents: ownership, dependencies, behavior and removed legacy paths. Keep historical migration evidence explicitly historical. Report the diff, actual verification, remaining risks and next smallest useful slice. It is valid to leave candidates unimplemented.

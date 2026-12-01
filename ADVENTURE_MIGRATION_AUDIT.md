@@ -1,4 +1,10 @@
-# Adventure-to-Shared Migration Audit
+# Adventure-to-Shared Migration Audit — Historical Record
+
+> **Historical reference only.** The inventory below records an earlier migration comparison in Zorka's history. It is not the current Zorka-RPG runtime contract. In particular, its migration actions and former test counts must not be interpreted as instructions to remove Adventure, restore Arcade/PvP, or reintroduce a nine-room campaign. For current scope and behavior, use [AGENTS.md](AGENTS.md), [GAME_DESIGN.md](GAME_DESIGN.md), [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md) and [SYSTEM_INTERACTION_MAP.md](SYSTEM_INTERACTION_MAP.md).
+>
+> The RPG now supports Adventure and Options, with Sector 1 and four terminal Sector 0 locations. Retained identifiers and historical tests do not establish additional playable modes. The original comparison is retained below to preserve historical decisions and migration evidence.
+
+## Original migration inventory
 
 This inventory records the pre-migration comparison used for the Zorka RPG fork. “Adventure” refers to the former `EXPERIMENTAL` campaign runtime.
 
@@ -16,7 +22,7 @@ This inventory records the pre-migration comparison used for the Zorka RPG fork.
 | World population/topology | Nine rooms, hallways, walls, local indexes and per-room populations | Standard wrapped arena and unchanged Arcade defaults | Standard wrapped arena | `Game`, former world modules | Adventure-only | Do not migrate | build and Arcade composition tests |
 | Campaign profile/NG+ | Five profiles, shortcuts, sector progression, victory flow | None | None | Former Adventure runtime/persistence | Adventure-only | Remove launch/UI dispatch and active imports; retain no shared dependency | reference/build checks |
 
-## Baseline and decision record
+## Original baseline and decision record
 
 The pre-change baseline was `node --test`: 264 passing tests. Repository scripts expose Vite build/dev commands but no separate inspection package, so `rg`, `node --check`, `node --test`, and `npm run build` are the available inspection/static/focused/full validation tools.
 
