@@ -1,5 +1,23 @@
 import { Game } from './game.js';
 
+// Suppress native browser gestures without consuming the game's input events.
+const browserContextMenuSelector = [
+    'input',
+    'textarea',
+    'select',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="textbox"]',
+    '[data-allow-browser-context-menu]'
+].join(', ');
+
+document.addEventListener('contextmenu', event => {
+    const target = event.target;
+    if (target instanceof Element && target.closest(browserContextMenuSelector)) return;
+    event.preventDefault();
+}, { capture: true });
+
+document.addEventListener('dragstart', event => event.preventDefault(), { capture: true });
+
 // Aggressive suppression for extension-related noise in the console
 const SILENCED_PATTERNS = ['MetaMask', 'inpage.js', 'chrome-extension'];
 

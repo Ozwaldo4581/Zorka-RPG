@@ -65,3 +65,52 @@ test('Adventure profile controls remain wired to Game-owned menu actions', () =>
     assert.match(backListener, /this\.menuIndex = 0/);
     assert.match(backListener, /this\.lastActiveMenuId = 'main-menu'/);
 });
+
+test('browser startup protects game surfaces and preserves native editor context menus', async () => {
+    const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const elementDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Element');
+    const { warn, error } = console;
+    const browserDocument = new EventTarget();
+    const registrations = [];
+    const addEventListener = browserDocument.addEventListener.bind(browserDocument);
+    browserDocument.addEventListener = (type, listener, options) => {
+        registrations.push([type, options.capture]);
+        addEventListener(type, listener, options);
+    };
+    class BrowserElement {
+        constructor(selector) { this.selector = selector; }
+        closest(selectors) { return selectors.split(', ').includes(this.selector) ? this : null; }
+    }
+    Object.assign(globalThis, { document: browserDocument, window: new EventTarget(), Element: BrowserElement });
+    try {
+        await import('../main.js');
+        assert.deepEqual(registrations, [['contextmenu', true], ['dragstart', true]]);
+        const dispatch = (type, target) => {
+            const event = new Event(type, { cancelable: true });
+            Object.defineProperty(event, 'target', { value: target });
+            browserDocument.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+
+        assert.equal(dispatch('contextmenu', new BrowserElement('canvas')), true);
+        assert.equal(dispatch('contextmenu', browserDocument), true);
+        for (const selector of [
+            'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])',
+            '[role="textbox"]', '[data-allow-browser-context-menu]'
+        ]) {
+            const element = new BrowserElement(selector);
+            assert.equal(dispatch('contextmenu', element), false, selector);
+            assert.equal(dispatch('dragstart', element), true, selector);
+        }
+        assert.equal(dispatch('dragstart', new BrowserElement('img')), true);
+    } finally {
+        Object.assign(console, { warn, error });
+        for (const [name, descriptor] of [
+            ['document', documentDescriptor], ['window', windowDescriptor], ['Element', elementDescriptor]
+        ]) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+            else delete globalThis[name];
+        }
+    }
+});

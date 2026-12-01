@@ -77,40 +77,64 @@ test('each human respawn Specter replaces the previous one and remains outside o
     assert.notEqual(active[0], first);
 });
 
-test('confirmed Specter kills grant no XP and drop floor ten percent of kill-time human Scrap', () => {
+function createSpecterRewardGame(human) {
+    const drops = [];
+    const room = { id: human.roomId, roomNumber: 1 };
+    const game = {
+        gameState: GAME_MODE.EXPERIMENTAL, players: [human], hardcoreMode: false,
+        experimentalRooms: [room],
+        experimentalAreaIndexes: new Map([[room.id, { players: new Set([human]) }]]),
+        audio: { play() {}, playSpatial() {} }, getActiveCameras: () => [],
+        clearAimLocksForTarget() {}, createExplosion() {},
+        awardXP: Game.prototype.awardXP,
+        spawnSpaceDebris(id, options) { drops.push({ id, ...options }); }
+    };
+    return { game, drops };
+}
+
+function assertSpecterKillReward(game, human, specter, drops, expectedDebris) {
+    const xpBefore = human.totalXP;
+    specter.currentHP = 0;
+    Game.prototype.confirmPlayerDeath.call(game, specter, human, []);
+    assert.equal(human.totalXP, xpBefore);
+    assert.equal(drops.length, expectedDebris);
+    assert.ok(drops.every(drop => drop.x === specter.x && drop.y === specter.y
+        && drop.id === specter.roomId));
+    assert.equal(game.players.includes(specter), false, 'confirmed death removes the canonical Specter');
+    Game.prototype.confirmPlayerDeath.call(game, specter, human, []);
+    assert.equal(drops.length, expectedDebris, 'repeated cleanup cannot duplicate the reward');
+}
+
+test('respawn Specters drop floor ten percent of pre-death Scrap and grant no XP', () => {
     globalThis.window = globalThis.window || {};
-    for (const [spawnScrap, killScrap, expectedDebris] of [
-        [100, 220, 22],
-        [220, 225, 22],
-        [100, 9, 0]
-    ]) {
+    const roomId = 'experimental-room-1';
+    const human = Object.assign(new Player(0, 0, 1), { scrap: 225, roomId, currentHP: 0 });
+    const { game, drops } = createSpecterRewardGame(human);
+
+    Game.prototype.confirmPlayerDeath.call(game, human, null, []);
+    assert.equal(human.scrap, 0);
+    human.isDead = false;
+    const [specter] = Game.prototype.spawnExperimentalPlayerSpecter.call(game, human);
+    assert.equal(human.pendingSpecterRecoveryScrap, 0, 'spawn consumes the recovery amount');
+
+    human.scrap = 100;
+    assertSpecterKillReward(game, human, specter, drops, 22);
+});
+
+test('other Specters drop floor ten percent of kill-time human Scrap and grant no XP', () => {
+    globalThis.window = globalThis.window || {};
+    for (const [killScrap, expectedDebris] of [[225, 22], [9, 0]]) {
         const roomId = 'experimental-room-1';
-        const human = Object.assign(new Player(0, 0, 1), { scrap: spawnScrap, roomId });
+        const human = Object.assign(new Player(0, 0, 1), { scrap: 100, roomId });
+        const { game, drops } = createSpecterRewardGame(human);
         const specter = Object.assign(new Player(30, 40, 2), {
-            isNPC: true, isOrdinaryExperimentalNPC: true, isExperimentalFleeingNPC: true,
-            isExperimentalSpawnSpecter: true, roomId, currentHP: 0, spawnImmunityTimer: 0
+            isNPC: true, isOrdinaryExperimentalNPC: true, isExperimentalFleeingNPC: true, roomId
         });
         specter.configureSpecterLifetime(() => 0);
+        game.players.push(specter);
+        game.experimentalAreaIndexes.get(roomId).players.add(specter);
         human.scrap = killScrap;
-        const xpBefore = human.totalXP;
-        const drops = [];
-        const game = {
-            gameState: GAME_MODE.EXPERIMENTAL, players: [human, specter], hardcoreMode: false,
-            experimentalRooms: [{ id: roomId, roomNumber: 1 }],
-            experimentalAreaIndexes: new Map([[roomId, { players: new Set([human, specter]) }]]),
-            audio: { play() {}, playSpatial() {} }, getActiveCameras: () => [],
-            clearAimLocksForTarget() {}, resetTouchInput() {}, createExplosion() {},
-            playSpatialEvent() {}, awardXP: Game.prototype.awardXP,
-            spawnSpaceDebris(id, options) { drops.push({ id, ...options }); },
-            getPrimaryMusicPlayer() { return human; }, resetCombatMusicState() {}
-        };
 
-        Game.prototype.confirmPlayerDeath.call(game, specter, human, []);
-        assert.equal(human.totalXP, xpBefore);
-        assert.equal(drops.length, expectedDebris);
-        assert.ok(drops.every(drop => drop.x === 30 && drop.y === 40 && drop.id === roomId));
-        assert.equal(game.players.includes(specter), false, 'confirmed death removes the canonical Specter once');
-        Game.prototype.confirmPlayerDeath.call(game, specter, human, []);
-        assert.equal(drops.length, expectedDebris, 'repeated cleanup cannot duplicate the reward');
+        assertSpecterKillReward(game, human, specter, drops, expectedDebris);
     }
 });
