@@ -7,13 +7,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
-    <!--
-      Rosebud defaults disable accidental selection, context menus, tap highlights,
-      and native dragging during gameplay while preserving text editing. Most games
-      need no customization.
-    -->
-    <link rel="stylesheet" href="./rosebud-game-defaults.css" />
-    <script src="./rosebud-game-defaults.js" defer></script>
     <script type="importmap">
       {
         "imports": {
@@ -22,6 +15,25 @@
       }
     </script>
     <style>
+      /* Keep text selection available in editors and explicitly selectable regions. */
+      :where(html) {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      :where(
+        input,
+        textarea,
+        [contenteditable]:not([contenteditable="false"]),
+        [role="textbox"],
+        [data-allow-text-selection],
+        [data-allow-text-selection] *
+      ) {
+        -webkit-user-select: text;
+        user-select: text;
+      }
+
       html, body, #game-container { width: 100%; height: 100%; margin: 0; padding: 0; background: #050505; overflow: hidden; }
       body { font-family: 'Orbitron', sans-serif; color: white; cursor: none !important; }
       * { cursor: none !important; } /* Force custom cursor everywhere */

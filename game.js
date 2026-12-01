@@ -1007,7 +1007,6 @@ export class Game {
                 this.mouse.m2Released = wasHeld;
             }
         });
-        this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
         this.canvas.addEventListener('pointerdown', (e) => this.handleTouchPointerDown(e));
         this.canvas.addEventListener('pointermove', (e) => this.handleTouchPointerMove(e));
         this.canvas.addEventListener('pointerup', (e) => this.handleTouchPointerEnd(e));

@@ -36,22 +36,20 @@ test('Emergency Break uses acceleration over time and stops without reversing', 
     assert.equal(player.activateEmergencyBrake(), true);
 });
 
-test('Scrap Magnet uses a held 360-degree, thirty-ship-length radius and suppresses primary fire', () => {
+test('Scrap Magnet uses a held 360-degree, ten-ship-length radius and suppresses primary fire', () => {
     const player = own(new Player(0, 0), 'Scrap Magnet');
     player.scrapMagnetActive = true;
-    const originalRange = player.radius * 2 * 10;
-    const previousRange = originalRange * 1.5;
-    const newRange = previousRange * 2;
-    assert.equal(player.getScrapMagnetRange(), originalRange * 3);
-    const insidePreviousRange = new SpaceDebris(previousRange - 1, 0);
-    const insideNewRange = new SpaceDebris(0, -(newRange - 1));
-    const outsideNewRange = new SpaceDebris(-(newRange + 1), 0);
-    for (const debris of [insidePreviousRange, insideNewRange, outsideNewRange]) Object.assign(debris, { vx: 0, vy: 0 });
-    const game = { gameState: GAME_MODE.EXPERIMENTAL, hazards: [insidePreviousRange, insideNewRange, outsideNewRange] };
+    const range = player.radius * 2 * 10;
+    assert.equal(player.getScrapMagnetRange(), range);
+    const insideX = new SpaceDebris(range - 1, 0);
+    const insideY = new SpaceDebris(0, -(range - 1));
+    const outside = new SpaceDebris(-(range + 1), 0);
+    for (const debris of [insideX, insideY, outside]) Object.assign(debris, { vx: 0, vy: 0 });
+    const game = { gameState: GAME_MODE.EXPERIMENTAL, hazards: [insideX, insideY, outside] };
     assert.equal(Game.prototype.applyScrapMagnet.call(game, player, 0.1), 2);
-    assert.ok(insidePreviousRange.vx < 0);
-    assert.ok(insideNewRange.vy > 0);
-    assert.deepEqual([outsideNewRange.vx, outsideNewRange.vy], [0, 0]);
+    assert.ok(insideX.vx < 0);
+    assert.ok(insideY.vy > 0);
+    assert.deepEqual([outside.vx, outside.vy], [0, 0]);
     player.spawnImmunityTimer = 0;
     assert.equal(player.fire(), null);
 });
