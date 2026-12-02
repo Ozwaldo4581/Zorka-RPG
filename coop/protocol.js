@@ -1,4 +1,4 @@
-export const VERSION = 1;
+export const VERSION = 2;
 export const INPUT_TIMEOUT_MS = 350;
 export const RECONNECT_MS = 30_000;
 

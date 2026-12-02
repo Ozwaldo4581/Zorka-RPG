@@ -1,4 +1,5 @@
 import { DESIGN_WIDTH, DESIGN_HEIGHT } from '../world_config.js';
+import { startAdventureView, applyAdventureView, playAdventureEvent } from './presentation.js';
 import { DEFAULT_GAMEPLAY_ZOOM } from '../camera.js';
 import { VERSION } from './protocol.js';
 
@@ -19,15 +20,13 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     const claim = form.elements.hostClaim;
     const status = document.getElementById('coop-status');
     const panel = document.getElementById('coop-flight');
-    const canvas = panel.querySelector('canvas');
-    canvas.width = DESIGN_WIDTH;
-    canvas.height = DESIGN_HEIGHT;
-    const context = canvas.getContext('2d');
+    const canvas = game.canvas;
     const keys = new Set();
     const credentials = new Map();
     let socket;
     let frame;
     let tick = -1;
+    let lastEvent = 0;
     let sequence = 0;
     let aim = 0;
     let distance = 0;
@@ -83,6 +82,13 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     }
 
     function showJoin(message = '') {
+        if (game.coopViewActive) {
+            game.coopViewActive = false;
+            game.coopShopVisible = false;
+            game.returnToMenu();
+            canvas.removeAttribute('tabindex');
+            canvas.removeAttribute('aria-label');
+        }
         status.textContent = message;
         main.classList.add('hidden');
         overlay.classList.remove('hidden');
@@ -94,57 +100,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         actions.length = 0;
         movementPointer = undefined;
         code.focus();
-    }
-
-    function draw() {
-        const pilot = frame.players.find(player => player.id === frame.pilot);
-        if (!pilot) return;
-        context.fillStyle = '#090f1a';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.save();
-        context.translate(canvas.width / 2, canvas.height / 2);
-        context.scale(DEFAULT_GAMEPLAY_ZOOM, DEFAULT_GAMEPLAY_ZOOM);
-        context.translate(-pilot.x, -pilot.y);
-        context.strokeStyle = '#526582';
-        for (const wall of frame.walls) {
-            context.beginPath();
-            context.moveTo(wall[0], wall[1]);
-            context.lineTo(wall[2], wall[3]);
-            context.stroke();
-        }
-        for (const entity of [...frame.asteroids, ...frame.hazards, ...frame.projectiles]) {
-            context.fillStyle = entity.debris ? '#eac575' : entity.owner ? '#f1f5ff' : '#596579';
-            context.beginPath();
-            context.arc(entity.x, entity.y, entity.radius, 0, 2 * Math.PI);
-            context.fill();
-        }
-        for (const player of frame.players) {
-            if (player.dead) continue;
-            context.save();
-            context.translate(player.x, player.y);
-            context.rotate(player.rotation);
-            const sprite = game.assets?.ship;
-            if (sprite?.complete && sprite.naturalWidth) {
-                const size = player.radius * 3.5;
-                context.drawImage(sprite, -size / 2, -size / 2, size, size);
-            }
-            context.strokeStyle = player.pilot ? '#83deff' : '#ff8e79';
-            context.beginPath();
-            context.arc(0, 0, player.radius, 0, Math.PI * 2);
-            context.moveTo(0, -player.radius);
-            context.lineTo(0, -player.radius - 10);
-            context.stroke();
-            context.restore();
-            if (player.id === pilot.target) {
-                context.strokeStyle = '#fff';
-                context.strokeRect(player.x - 32, player.y - 32, 64, 64);
-            }
-        }
-        context.restore();
-        drawShop(pilot);
-        panel.querySelector('output').textContent = pilot.dead
-            ? `Respawn in ${Math.max(0, pilot.respawn).toFixed(1)} s`
-            : `Hull ${pilot.hp}/${pilot.maxHP} · Shields ${pilot.shield} · Ammo ${pilot.ammo} · Scrap ${pilot.scrap} · XP ${pilot.xp}`;
     }
 
     function sendInput() {
@@ -189,6 +144,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
 
     form.addEventListener('submit', event => {
         event.preventDefault();
+        game.audio.unlock();
         const endpoint = import.meta.env.VITE_COOP_ENDPOINT
             || (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : '');
         if (!endpoint) {
@@ -224,6 +180,11 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 lastStatus = 'Connection lost. Rejoin within 30 seconds to resume.';
                 overlay.classList.add('hidden');
                 panel.hidden = false;
+                canvas.tabIndex = 0;
+                canvas.setAttribute('aria-label', 'Co-op flight');
+                startAdventureView(game);
+                lastEvent = message.world.events.at(-1)?.sequence || 0;
+                shopKey = null;
                 canvas.focus();
             } else if (message.type === 'rejected') {
                 lastStatus = reasons[message.reason] || 'The host rejected the connection.';
@@ -236,7 +197,15 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
             if (message.world && message.tick > tick) {
                 frame = message.world;
                 tick = message.tick;
-                draw();
+                const pilot = applyAdventureView(game, frame);
+                if (pilot) {
+                    drawShop(pilot);
+                    for (const event of frame.events) {
+                        if (event.sequence <= lastEvent) continue;
+                        lastEvent = event.sequence;
+                        playAdventureEvent(game, event, pilot);
+                    }
+                }
                 if (connection.readyState === WebSocket.OPEN) {
                     connection.send(JSON.stringify({ type: 'ack', tick }));
                 }
@@ -248,6 +217,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     });
 
     canvas.addEventListener('keydown', event => {
+        if (!frame) return;
         if (['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'KeyQ', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
             event.preventDefault();
             keys.add(event.code);
@@ -264,20 +234,21 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         sendInput();
     });
     canvas.addEventListener('pointermove', event => {
+        if (!frame) return;
         if (movementPointer?.id === event.pointerId) {
             const movement = normalizeTouchJoystick(event.clientX - movementPointer.x,
                 event.clientY - movementPointer.y);
             touchMovement = [movement.x, movement.y];
             return;
         }
-        const bounds = canvas.getBoundingClientRect();
-        const x = (event.clientX - bounds.left) * canvas.width / bounds.width - canvas.width / 2;
-        const y = (event.clientY - bounds.top) * canvas.height / bounds.height - canvas.height / 2;
+        const point = game.getDesignPoint(event);
+        const x = point.x - DESIGN_WIDTH / 2;
+        const y = point.y - DESIGN_HEIGHT / 2;
         aim = Math.atan2(y, x);
         distance = Math.hypot(x, y) / DEFAULT_GAMEPLAY_ZOOM;
     });
     canvas.addEventListener('mousedown', event => {
-        if (event.sourceCapabilities?.firesTouchEvents) return;
+        if (!frame || event.sourceCapabilities?.firesTouchEvents) return;
         canvas.focus();
         if (event.button === 0) {
             fire = true;
@@ -293,7 +264,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         sendInput();
     });
     canvas.addEventListener('pointerdown', event => {
-        if (event.pointerType !== 'touch') return;
+        if (!frame || event.pointerType !== 'touch') return;
         canvas.focus();
         canvas.setPointerCapture(event.pointerId);
         if (event.offsetX < canvas.clientWidth / 2 && !movementPointer) {
@@ -308,13 +279,14 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         sendInput();
     });
     canvas.addEventListener('pointerup', event => {
-        if (event.pointerType !== 'touch') return;
+        if (!frame || event.pointerType !== 'touch') return;
         if (movementPointer?.id === event.pointerId) {
             movementPointer = undefined;
         } else if (event.button === 0) fire = false;
         sendInput();
     });
     function clear() {
+        if (!frame) return;
         keys.clear();
         fire = false;
         actions.length = 0;

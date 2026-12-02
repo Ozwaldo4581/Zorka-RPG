@@ -1,3 +1,4 @@
+import { drawExplosionEffect, drawFloatingTextEffect } from './ui/adventure_effects.js';
 import { bindCoopMenu } from './coop/client.js';
 import { Player } from './entities/player.js';
 import { Spraak, SPRAAK_CONTACT_DAMAGE, SPRAAK_ENTITY_TYPE, SPRAAK_SPAWN_CHANCE } from './entities/spraak.js';
@@ -936,6 +937,7 @@ export class Game {
         window.addEventListener('resize', () => this.resize());
         window.addEventListener('keydown', (e) => {
             this.audio.unlock();
+            if (this.coopViewActive) return;
             if (e.code === 'Tab') {
                 const target = e.target;
                 const isEditable = target?.isContentEditable || target?.matches?.('input, textarea, select');
@@ -1527,7 +1529,7 @@ export class Game {
     }
 
     isInGameplayState() {
-        return this.gameState !== 'MENU' && this.gameState !== 'SPLASH' && !this.arcadeGameOver;
+        return !this.coopViewActive && this.gameState !== 'MENU' && this.gameState !== 'SPLASH' && !this.arcadeGameOver;
     }
 
     getHumanPlayer() {
@@ -2093,8 +2095,12 @@ export class Game {
         const qualifies = (resolvedAttacker === listener && resolvedTarget.isNPC)
             || (resolvedTarget === listener && resolvedAttacker.isNPC);
         if (!qualifies) return false;
-        this.combatMusicTimer = COMBAT_MUSIC_HOLD_DURATION;
+        Game.prototype.markCombatMusicActive.call(this);
         return true;
+    }
+
+    markCombatMusicActive() {
+        this.combatMusicTimer = COMBAT_MUSIC_HOLD_DURATION;
     }
 
     getCombatMusicMix(player = Game.prototype.getPrimaryMusicPlayer.call(this)) {
@@ -3357,7 +3363,8 @@ export class Game {
         const active = new Set([currentArea.id]);
         if (currentArea.roomNumber !== 0) return active;
 
-        const localPlayer = this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
+        const localPlayer = this.coopViewActive ? this.players[0]
+            : this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
         if (!localPlayer) return active;
 
         for (const connectedId of currentArea.connectedAreaIds || []) {
@@ -3645,6 +3652,7 @@ export class Game {
     playSpatialEvent(name, x, y, roomId = null, cameras = this.getActiveCameras()) {
         if (this.gameState === GAME_MODE.EXPERIMENTAL
             && !Game.prototype.hasHumanInExperimentalArea.call(this, roomId)) return false;
+        this.onCoopPresentationEvent?.({ type: 'spatial', name, x, y, roomId });
         if (!Game.prototype.isWrappedWorld.call(this) || typeof this.audio?.playSpatial !== 'function') {
             this.audio?.playSpatialUnwrapped?.(name, x, y, cameras);
         } else {
@@ -3880,6 +3888,13 @@ export class Game {
     loop(time) {
         const dt = Math.min((time - this.lastTime) / 1000, 0.1);
         this.lastTime = time;
+        if (this.coopViewActive) {
+            this.updateExperimentalMessages(dt);
+            this.updateCombatMusic(dt);
+            this.draw();
+            requestAnimationFrame(t => this.loop(t));
+            return;
+        }
 
         this.updateGamepadVisibilityDetection();
         this.updateStartButton();
@@ -5156,8 +5171,19 @@ export class Game {
         const isNPCShipHit = player.isNPC
             && Game.prototype.isShipDamageSource.call(this, killer);
 
+        if (result.shieldsConsumed > 0 || result.hpLost > 0) {
+            this.onCoopPresentationEvent?.({
+                type: 'damage', pilot: player.isNPC ? null : player.id, npc: player.isNPC,
+                combat: isNPCShipHit || (!player.isNPC && Game.prototype.isNPCDamageSource.call(this, killer)),
+                attacker: Game.prototype.resolveCombatParticipant.call(this, killer)?.id,
+                x: player.x, y: player.y, roomId: player.roomId,
+                shield: result.shieldsConsumed > 0, hull: result.hpLost > 0
+            });
+        }
         if (result.shieldsConsumed > 0) {
             player.markShieldLoss();
+        }
+        if (result.shieldsConsumed > 0 && !this.onCoopPresentationEvent) {
             if (isPrimaryHuman) {
                 this.audio?.play?.('player_shield_hit');
             } else if (isNPCShipHit) {
@@ -5175,6 +5201,8 @@ export class Game {
         }
         if (result.hpLost > 0) {
             player.markHullLoss();
+        }
+        if (result.hpLost > 0 && !this.onCoopPresentationEvent) {
             if (isPrimaryHuman) {
                 this.audio?.play?.('player_hull_hit');
             } else if (isNPCShipHit) {
@@ -5267,6 +5295,7 @@ export class Game {
             const deathCause = Game.prototype.isNPCDamageSource.call(this, killer)
                 ? "Defeated by Zorka's Enemies"
                 : `Destroyed by ${Game.prototype.getDamageSourceDisplayName.call(this, killer)}`;
+            this.onCoopPresentationEvent?.({ type: 'death', pilot: player.id, cause: deathCause });
             this.experimentalSectorMessage = {
                 text: deathCause,
                 detail: 'Returning to Sector 1',
@@ -5973,14 +6002,7 @@ export class Game {
                 this.life -= dt * 2;
                 if (this.life <= 0) this.finished = true;
             },
-            draw(ctx, assets, camera) {
-                ctx.save();
-                camera.apply(ctx, this.x, this.y);
-                ctx.globalAlpha = Math.max(0, this.life);
-                const size = this.radius * (2 - this.life);
-                ctx.drawImage(assets.explosion, -size/2, -size/2, size, size);
-                ctx.restore();
-            }
+            draw: drawExplosionEffect
         });
         Game.prototype.indexExperimentalEntity.call(this, 'vfx', this.vfx.at(-1));
         return this.vfx.at(-1);
@@ -6010,16 +6032,7 @@ export class Game {
                 }
                 if (this.life <= 0) this.finished = true;
             },
-            draw(ctx, assets, camera) {
-                ctx.save();
-                camera.apply(ctx, this.x, this.y);
-                ctx.globalAlpha = Math.max(0, Math.min(1, this.life / 0.35));
-                ctx.font = 'bold 18px Orbitron';
-                ctx.textAlign = 'center';
-                ctx.fillStyle = this.color;
-                String(this.text).split('\n').forEach((line, index) => ctx.fillText(line, 0, index * 22));
-                ctx.restore();
-            }
+            draw: drawFloatingTextEffect
         };
         this.vfx.push(effect);
         Game.prototype.indexExperimentalEntity.call(this, 'vfx', effect);
@@ -6056,10 +6069,10 @@ export class Game {
                     hazards: this.hazards,
                     gameMode: this.gameState,
                     shopEligible: Boolean(Game.prototype.getHumanSector0InteractionArea.call(this)),
-                    shopMenuOpen: this.isShopMenuOpen,
+                    shopMenuOpen: this.isShopMenuOpen || Boolean(this.coopShopVisible),
                     weaponShopOpen: this.activeSector0Shop === 'WEAPONS_SHOP',
                     currentArea: this.experimentalRooms?.find(area => area.id === this.players[0]?.roomId) || null,
-                    profileName: this.gameState === GAME_MODE.EXPERIMENTAL
+                    profileName: this.coopViewActive ? this.players[0]?.name : this.gameState === GAME_MODE.EXPERIMENTAL
                         && Number.isInteger(this.selectedExperimentalProfileSlot)
                         ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)?.name || null
                         : null
@@ -6090,7 +6103,7 @@ export class Game {
         }
         
         // Sync DOM cursor color with player color
-        const p1 = this.players.find(p => p.id === 1);
+        const p1 = this.coopViewActive ? this.players[0] : this.players.find(p => p.id === 1);
         this.domCursor.style.display = 'block';
         const color = (p1 && !p1.isNPC) ? p1.color : '#00ffff';
         
@@ -6125,6 +6138,7 @@ export class Game {
     }
 
     getMouseControlledPlayer() {
+        if (this.coopViewActive) return this.p1ControlMode === 'KEYBOARD' ? this.players[0] : null;
         return this.players.find(player =>
             player.id === 1 && !player.isNPC && player.controlMode === 'KEYBOARD'
         ) || null;
@@ -6289,7 +6303,8 @@ export class Game {
 
     getExperimentalRenderArea() {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL) return null;
-        const localPlayer = this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
+        const localPlayer = this.coopViewActive ? this.players[0]
+            : this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
         return Game.prototype.getExperimentalRoom.call(this, localPlayer?.roomId);
     }
 
