@@ -21,23 +21,26 @@ const updateKeyboard = (player, {
     });
 };
 
-test('movement-axis preference defaults to Newtonian and accepts only supported values', () => {
+test('movement-axis preference defaults to Absolute and accepts only supported values', () => {
     const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
-    assert.match(source, /this\.movementAxisMode = MOVEMENT_AXIS_MODE\.RELATIVE/);
+    assert.match(source, /this\.movementAxisMode = MOVEMENT_AXIS_MODE\.ABSOLUTE/);
 
-    const game = { movementAxisMode: MOVEMENT_AXIS_MODE.RELATIVE };
-    assert.equal(Game.prototype.setMovementAxisMode.call(game, MOVEMENT_AXIS_MODE.ABSOLUTE), true);
-    assert.equal(game.movementAxisMode, MOVEMENT_AXIS_MODE.ABSOLUTE);
+    const game = { movementAxisMode: MOVEMENT_AXIS_MODE.ABSOLUTE };
     assert.equal(Game.prototype.setMovementAxisMode.call(game, MOVEMENT_AXIS_MODE.RELATIVE), true);
     assert.equal(game.movementAxisMode, MOVEMENT_AXIS_MODE.RELATIVE);
     assert.equal(Game.prototype.setMovementAxisMode.call(game, 'SIDEWAYS'), false);
     assert.equal(game.movementAxisMode, MOVEMENT_AXIS_MODE.RELATIVE);
+    assert.equal(Game.prototype.setMovementAxisMode.call(game, MOVEMENT_AXIS_MODE.ABSOLUTE), true);
+    assert.equal(game.movementAxisMode, MOVEMENT_AXIS_MODE.ABSOLUTE);
 });
 
-test('movement-axis Options controls expose one selected authoritative default', () => {
+test('movement-axis Options initially select and press only Absolute', () => {
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-    assert.match(html, /movement-axis-btn selected[^>]+data-movement-axis="RELATIVE"[^>]+aria-pressed="true">NEWTONIAN<\/button>/);
-    assert.match(html, /movement-axis-btn" data-movement-axis="ABSOLUTE"[^>]+aria-pressed="false">ABSOLUTE<\/button>/);
+    const buttons = html.match(/<button\b[^>]*class="[^"]*\bmovement-axis-btn\b[^"]*"[^>]*>[^<]*<\/button>/g) ?? [];
+    assert.equal(buttons.length, 2);
+    assert.equal(buttons.filter(button => /class="[^"]*\bselected\b/.test(button)).length, 1);
+    assert.match(buttons[0], /movement-axis-btn" data-movement-axis="RELATIVE" aria-pressed="false">NEWTONIAN<\/button>/);
+    assert.match(buttons[1], /movement-axis-btn selected" data-movement-axis="ABSOLUTE" aria-pressed="true">ABSOLUTE<\/button>/);
 });
 
 test('unlocked Absolute keyboard movement uses world axes independent of mouse aim', () => {
