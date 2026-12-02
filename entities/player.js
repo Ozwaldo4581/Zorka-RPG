@@ -883,10 +883,14 @@ export class Player {
         return true;
     }
 
+    canFireMissile() {
+        return !this.isDead && !this.isNPC && !this.isEventHorizon && !this.isWeaponLocked()
+            && this.spawnImmunityTimer <= 0 && this.getMissileCapacity() > 0
+            && this.missileAmmo > 0 && this.missileReloadTimer <= 0 && this.missileShotTimer <= 0;
+    }
+
     fireMissile() {
-        if (this.isDead || this.isNPC || this.isEventHorizon || this.isWeaponLocked()
-            || this.spawnImmunityTimer > 0 || this.getMissileCapacity() <= 0
-            || this.missileAmmo <= 0 || this.missileReloadTimer > 0 || this.missileShotTimer > 0) return null;
+        if (!this.canFireMissile()) return null;
         this.missileAmmo--;
         this.missileShotTimer = MISSILE_SHOT_INTERVAL;
         if (this.missileAmmo === 0) this.beginMissileReload();
@@ -1032,11 +1036,9 @@ export class Player {
                 }
 
                 if (Math.abs(lsX) > deadzone || Math.abs(lsY) > deadzone) {
-                    const force = movementAxisMode === 'ABSOLUTE' && !aimTarget
-                        ? { x: lsX * this.getEffectiveThrust(), y: lsY * this.getEffectiveThrust() }
-                        : this.getDirectionalThrust(lsX, lsY);
-                    fx += force.x;
-                    fy += force.y;
+                    const thrust = this.getEffectiveThrust();
+                    fx += lsX * thrust;
+                    fy += lsY * thrust;
                     this.isThrusting = true;
                 }
 
@@ -1125,11 +1127,9 @@ export class Player {
                 }
 
                 if (Math.abs(lsX) > deadzone || Math.abs(lsY) > deadzone) {
-                    const force = movementAxisMode === 'ABSOLUTE' && !aimTarget
-                        ? { x: lsX * this.getEffectiveThrust(), y: lsY * this.getEffectiveThrust() }
-                        : this.getDirectionalThrust(lsX, lsY);
-                    fx += force.x;
-                    fy += force.y;
+                    const thrust = this.getEffectiveThrust();
+                    fx += lsX * thrust;
+                    fy += lsY * thrust;
                     this.isThrusting = true;
                 }
 
