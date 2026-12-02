@@ -28,6 +28,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
         pilot.spawnImmunityTimer = 0;
         if (game === solo) {
             pilot.controlMode = 'KEYBOARD';
+            game.movementAxisMode = 'RELATIVE';
             game.keys.KeyW = true;
             game.mouse.x = 1200;
             game.mouse.y = 540;
@@ -36,7 +37,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
             game.keys.KeyW = false;
             game.mouse.clicked = false;
         } else {
-            coop.step(dt, new Map([[1, { forward: -1, aim: 0, fire: true }]]));
+            coop.step(dt, new Map([[1, { forward: -1, aim: 0, fire: true, axes: 'RELATIVE' }]]));
         }
         assert.ok(pilot.x > initialX);
         assert.equal(pilot.clipRounds, 11);
