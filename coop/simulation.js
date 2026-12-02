@@ -1,3 +1,4 @@
+import { describeAdventureView } from './presentation.js';
 import { Camera } from '../camera.js';
 import { Player } from '../entities/player.js';
 import { Game, SECTOR_0_WEAPON_CATALOG, SECTOR_0_UTILITY_CATALOG, SHIP_MODIFICATION_IDS, SHIP_MODIFICATION_PRICE } from '../game.js';
@@ -16,13 +17,12 @@ export function createCoopSimulation() {
         return entityIds.get(entity);
     }
 
-    function describe(entity) {
-        return {
-            id: entityId(entity), room: entity.roomId, x: entity.x, y: entity.y,
-            rotation: entity.rotation, radius: entity.radius, color: entity.color,
-            owner: entityId(entity.owner), target: entityId(entity.lockedAimTarget || entity.npcTarget)
-        };
-    }
+    const events = [];
+    let eventSequence = 0;
+    game.onCoopPresentationEvent = event => {
+        events.push({ ...event, sequence: ++eventSequence });
+        if (events.length > 96) events.shift();
+    };
 
     function shopFor(pilot) {
         const area = game.getHumanSector0InteractionArea(pilot);
@@ -95,18 +95,8 @@ export function createCoopSimulation() {
             return {
                 pilot: entityId(activePilots.get(id)),
                 shop: shopFor(activePilots.get(id)),
-                walls: game.experimentalRooms.flatMap(room => room.walls.map(wall => [
-                    wall.start.x, wall.start.y, wall.end.x, wall.end.y
-                ])),
-                players: game.players.map(player => ({
-                    ...describe(player), pilot: player.isNPC ? null : -player.id,
-                    name: player.name, dead: player.isDead, hp: player.currentHP,
-                    maxHP: player.maxHP, shield: player.shieldCharges, scrap: player.scrap,
-                    xp: player.totalXP, ammo: player.clipRounds, respawn: player.respawnTimer
-                })),
-                projectiles: game.projectiles.filter(projectile => !projectile.isRemoved).map(describe),
-                asteroids: game.asteroids.map(entity => ({ ...describe(entity), size: entity.size })),
-                hazards: game.hazards.map(entity => ({ ...describe(entity), debris: entity.isDebris }))
+                ...describeAdventureView(game, entityId),
+                events: [...events]
             };
         }
     };

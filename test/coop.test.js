@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
 import { createCoopSimulation } from '../coop/simulation.js';
+import { applyAdventureView, startAdventureView } from '../coop/presentation.js';
 import { createCoopTransport } from '../coop/transport.js';
 import { VERSION } from '../coop/protocol.js';
 
@@ -205,4 +206,34 @@ test('an expired shooter keeps projectile credit after another pilot takes the s
     assert.equal(npc.isDead, true);
     assert.equal(shooter.totalXP, 100);
     assert.equal(game.players.find(player => player.id === -3).totalXP, 0);
+});
+
+test('Adventure presentation hydrates the receiving pilot, locks, status and host effects', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const host = simulation.game;
+    const local = host.players.find(player => player.id === -2);
+    const enemy = host.players.find(player => player.isNPC);
+    local.lockedAimTarget = enemy;
+    local.clipRounds = 3;
+    local.scrap = 25;
+    host.createExplosion(enemy.x, enemy.y, 20, enemy.roomId);
+    host.playSpatialEvent('laser_fire', local.x, local.y, local.roomId);
+    const frame = JSON.parse(JSON.stringify(simulation.snapshot(2)));
+
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    const pilot = applyAdventureView(view, frame);
+
+    assert.equal(view.players[0], pilot);
+    assert.equal(pilot.pilot, 2);
+    assert.equal(pilot.getPrimaryAmmoState().ammo, 3);
+    assert.equal(pilot.scrap, 25);
+    assert.equal(pilot.lockedAimTarget, view.players.find(player => player.isNPC));
+    assert.equal(view.camera.x, local.x);
+    assert.equal(typeof view.vfx[0].draw, 'function');
+    assert.equal(frame.events.at(-1).name, 'laser_fire');
+    assert.equal(simulation.snapshot(2).events.at(-1).sequence, frame.events.at(-1).sequence);
+    assert.equal(view.isInGameplayState(), false);
 });
