@@ -326,52 +326,130 @@ test('Xbox RB and Y hold Scrap Magnet and Beam Hook while RT can fire', () => {
     assert.deepEqual([player.scrapMagnetActive, player.beamHookTarget], [false, null]);
 });
 
+function adventureControllerGame(player) {
+    player.controlMode = 'GAMEPAD';
+    player.roomId = 'combat';
+    return Object.assign(Object.create(Game.prototype), {
+        gameState: GAME_MODE.EXPERIMENTAL,
+        players: [player], projectiles: [], asteroids: [], hazards: [], vfx: [],
+        experimentalRooms: [{ id: player.roomId, roomNumber: 1 }],
+        keys: {}, mouse: {}, touch: { movement: {}, aim: {} },
+        camera: { useDirectWorld() {}, follow() {} },
+        audio: { setGameplayMusicMix() {} },
+        getGamepads() { return [this.pad]; },
+        getActiveCameras: () => [],
+        resolveExperimentalSlide() {},
+        resolveExperimentalEntityWalls() {},
+        resolveExperimentalProjectileWall() {},
+        resolveExperimentalPlayerRoomMembership() {},
+        checkCollisions() {}
+    });
+}
+
+test('Adventure X and RT share the current frame launch heading', t => {
+    const launches = [];
+    const addProjectile = Game.prototype.addProjectile;
+    t.mock.method(Game.prototype, 'addProjectile', function (projectile) {
+        const speed = Math.hypot(projectile.vx, projectile.vy);
+        launches.push({ missile: projectile.isMissile, direction: [projectile.vx / speed, projectile.vy / speed] });
+        return addProjectile.call(this, projectile);
+    });
+
+    for (const { axes, buttons, expected } of [
+        { axes: [0, 0, 1, 0], buttons: [2, 7], expected: [1, 0] },
+        { axes: [0, 0, 1, 0], buttons: [2, 6, 7], expected: [5 / Math.sqrt(26), 1 / Math.sqrt(26)] },
+        { axes: [0, 0, 0, 0], buttons: [2, 7], expected: [0, -1] }
+    ]) {
+        const player = new Player(500, 500);
+        Object.assign(player, { rotation: 0, spawnImmunityTimer: 0, missileLevel: 2, missileAmmo: 2 });
+        const game = adventureControllerGame(player);
+        const target = new Player(700, 540, 3);
+        Object.assign(target, { roomId: player.roomId, spawnImmunityTimer: 0 });
+        game.players.push(target);
+        game.pad = { ...xboxPad(...buttons), axes };
+        launches.length = 0;
+        game.update(0.01);
+
+        assert.equal(player.lockedAimTarget, buttons.includes(6) ? target : null);
+        assert.equal(launches.length, 2);
+        assert.deepEqual(launches.map(launch => Boolean(launch.missile)), [true, false]);
+        for (const { direction } of launches) {
+            assert.ok(Math.abs(direction[0] - expected[0]) < 1e-10);
+            assert.ok(Math.abs(direction[1] - expected[1]) < 1e-10);
+        }
+    }
+});
+
+test('X consumes an edge even when missile eligibility changes during Player.update', () => {
+    for (const blocked of [
+        { missileShotTimer: 0.005 },
+        { missileReloadTimer: 0.005, missileAmmo: 0 },
+        { spawnImmunityTimer: 0.005 }
+    ]) {
+        const player = new Player(500, 500);
+        Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 2, missileAmmo: 2 }, blocked);
+        const game = adventureControllerGame(player);
+        game.pad = xboxPad(2);
+        game.update(0.01);
+        assert.equal(player.canFireMissile(), true);
+        game.update(0.01);
+        assert.equal(game.projectiles.length, 0);
+        game.pad = xboxPad();
+        game.update(0.01);
+        game.pad = xboxPad(2);
+        game.update(0.01);
+        assert.equal(game.projectiles.length, 1);
+    }
+});
+
 test('Xbox X, LB, and B use missile ammo and utility activation on press edges', () => {
     const player = own(own(new Player(0, 0), 'Emergency Break'), 'Boost');
     Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 3, missileAmmo: 3, vx: 100, roomId: 'combat' });
-    const game = Object.assign(Object.create(Game.prototype), {
-        gameState: GAME_MODE.EXPERIMENTAL, players: [player], projectiles: [],
-        audio: {}, getActiveCameras: () => []
-    });
+    const game = adventureControllerGame(player);
+    const update = pad => {
+        game.pad = pad;
+        game.update(0);
+    };
 
-    game.updateGamepadUtilityIntents(player, xboxPad(2, 4));
+    update(xboxPad(2, 4));
     assert.deepEqual([player.missileAmmo, player.emergencyBrakeActive], [2, true]);
     assert.equal(game.projectiles[0].isMissile, true);
     player.missileShotTimer = 0;
     player.emergencyBrakeActive = false;
-    game.updateGamepadUtilityIntents(player, xboxPad(2, 4));
+    update(xboxPad(2, 4));
     assert.deepEqual([player.missileAmmo, player.emergencyBrakeActive], [2, false]);
-    game.updateGamepadUtilityIntents(player, null);
-    game.updateGamepadUtilityIntents(player, xboxPad(2));
+    update(null);
+    update(xboxPad(2));
     assert.equal(player.missileAmmo, 1);
-    game.updateGamepadUtilityIntents(player, xboxPad(1));
+    update(xboxPad(1));
     assert.ok(player.boostTimer > 0);
     player.updateUtilityTimers(12);
-    game.updateGamepadUtilityIntents(player, xboxPad(1));
+    update(xboxPad(1));
     assert.equal(player.boostTimer, 0);
-    game.updateGamepadUtilityIntents(player, xboxPad());
-    game.updateGamepadUtilityIntents(player, xboxPad(1));
+    update(xboxPad());
+    update(xboxPad(1));
     assert.ok(player.boostTimer > 0);
 });
 
 test('menus suppress controller utilities and consume one-shot edges until release', () => {
     const player = own(own(new Player(0, 0), 'Emergency Break'), 'Boost');
     Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 1, missileAmmo: 1 });
-    const game = Object.assign(Object.create(Game.prototype), {
-        gameState: GAME_MODE.EXPERIMENTAL, players: [player], projectiles: [],
-        audio: {}, getActiveCameras: () => []
-    });
+    const game = adventureControllerGame(player);
+    const update = pad => {
+        game.pad = pad;
+        game.update(0);
+    };
     const pad = xboxPad(0, 1, 2, 4, 5, 12, 13, 14, 15);
     for (const menu of ['isPauseMenuOpen', 'isShopMenuOpen', 'activeModal', 'optionsOpenedFromPause']) {
         game[menu] = true;
-        game.updateGamepadUtilityIntents(player, pad);
+        update(pad);
         game.updateHeldUtilityIntents(player, pad);
         assert.deepEqual([player.missileAmmo, player.boostTimer, player.emergencyBrakeActive, player.scrapMagnetActive],
             [1, 0, false, false]);
         game[menu] = false;
-        game.updateGamepadUtilityIntents(player, pad);
+        update(pad);
         assert.deepEqual([player.missileAmmo, player.boostTimer, player.emergencyBrakeActive], [1, 0, false]);
-        game.updateGamepadUtilityIntents(player, xboxPad());
+        update(xboxPad());
     }
 });
 

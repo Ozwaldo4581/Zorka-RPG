@@ -70,13 +70,13 @@ test('invalid and failed mouse locks retain aim-relative movement', () => {
     assert.ok(Math.abs(failed.vy) < 1e-10);
 });
 
-test('controller movement remains aim-relative with a valid lock', () => {
+test('controller movement uses world axes with a valid lock', () => {
     const player = new Player(100, 100);
     const pad = gamepadInput();
 
     updateController(player, pad);
-    assert.ok(player.vx > 0);
-    assert.ok(Math.abs(player.vy) < 1e-10);
+    assert.ok(Math.abs(player.vx) < 1e-10);
+    assert.ok(player.vy < 0);
 
     player.vx = 0;
     player.vy = 0;
@@ -84,8 +84,8 @@ test('controller movement remains aim-relative with a valid lock', () => {
     player.y = 100;
     player.beginAimLock({ x: 200, y: 100, radius: 10 });
     updateController(player, pad);
-    assert.ok(player.vx > 0);
-    assert.ok(Math.abs(player.vy) < 1e-10);
+    assert.ok(Math.abs(player.vx) < 1e-10);
+    assert.ok(player.vy < 0);
 
     player.vx = 0;
     player.vy = 0;
@@ -93,8 +93,8 @@ test('controller movement remains aim-relative with a valid lock', () => {
     player.y = 100;
     player.clearAimLock();
     updateController(player, pad);
-    assert.ok(player.vx > 0);
-    assert.ok(Math.abs(player.vy) < 1e-10);
+    assert.ok(Math.abs(player.vx) < 1e-10);
+    assert.ok(player.vy < 0);
 });
 
 test('target locking rotates player movement while preserving NPC steering', () => {
@@ -134,15 +134,15 @@ test('LT hysteresis consumes one attempt until release', () => {
     assert.equal(player.updateControllerAimLockTrigger(0.65, 0.65, 0.25), true);
 });
 
-test('failed LT acquisition and held LT after invalidation stay aim-relative without reacquiring', () => {
+test('failed LT acquisition and held LT after invalidation preserve world-space thrust without reacquiring', () => {
     const player = new Player(100, 100);
     const pad = gamepadInput();
 
     assert.equal(player.updateControllerAimLockTrigger(0.7, 0.65, 0.25), true);
     updateController(player, pad);
     assert.equal(player.aimLockActive, false);
-    assert.ok(player.vx > 0);
-    assert.ok(Math.abs(player.vy) < 1e-10);
+    assert.ok(Math.abs(player.vx) < 1e-10);
+    assert.ok(player.vy < 0);
     assert.equal(player.updateControllerAimLockTrigger(1, 0.65, 0.25), false);
 
     player.vx = 0;
@@ -152,8 +152,8 @@ test('failed LT acquisition and held LT after invalidation stay aim-relative wit
     player.beginAimLock({ x: 200, y: 100, radius: 10 });
     updateController(player, pad, () => false);
     assert.equal(player.aimLockActive, false);
-    assert.ok(player.vx > 0);
-    assert.ok(Math.abs(player.vy) < 1e-10);
+    assert.ok(Math.abs(player.vx) < 1e-10);
+    assert.ok(player.vy < 0);
     assert.equal(player.updateControllerAimLockTrigger(1, 0.65, 0.25), false);
 });
 
