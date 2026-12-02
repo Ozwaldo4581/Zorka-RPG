@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { getHPBlockLayout, Player } from '../entities/player.js';
+import { Asteroid } from '../entities/asteroid.js';
 import { Game, MISSILE_DAMAGE } from '../game.js';
 
 const makeDamageGame = players => ({
@@ -14,6 +15,28 @@ const makeDamageGame = players => ({
     clearAimLocksForTarget() {},
     createExplosion() {},
     awardXP: Game.prototype.awardXP
+});
+
+test('large asteroid contact strips shields or deals at least half current HP with a ten-point minimum', () => {
+    for (const [hp, charges, expectedHP] of [[25, 3, 25], [12, 0, 2], [25, 0, 12]]) {
+        const player = new Player(100, 100, 1);
+        player.maxHP = 40;
+        player.currentHP = hp;
+        player.configureShields(charges, 6);
+        player.spawnImmunityTimer = 0;
+        const asteroid = new Asteroid(100, 100, 'large');
+        const game = {
+            ...makeDamageGame([player]), asteroids: [asteroid], hazards: [], projectiles: [],
+            hitTarget(target) { target.hits++; target.isDestroyed = target.hits >= target.maxHits; }
+        };
+
+        Game.prototype.checkCollisions.call(game);
+        Game.prototype.checkCollisions.call(game);
+
+        assert.equal(player.currentHP, expectedHP);
+        assert.equal(player.shieldCharges, 0);
+        assert.equal(asteroid.isDestroyed, true);
+    }
 });
 
 test('Player owns HP damage, resettable recharge, and instant full restoration', () => {
