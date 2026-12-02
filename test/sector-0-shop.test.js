@@ -215,30 +215,48 @@ test('NPC capsule reward is level minus three and clamps low levels', () => {
     assert.deepEqual([1, 2, 3, 4, 5, 10].map(getNPCCapsuleRewardCount), [0, 0, 0, 1, 2, 7]);
 });
 
-test('Buy A Round atomically advances encounter level and keeps its flat price', () => {
+test('Buy A Round shares its escalating price and encounter numeral across purchase and display', t => {
     const player = new Player(0, 0, 1);
     const spaceBar = areas.find(area => area.role === EXPERIMENTAL_AREA_ROLE.SPACE_BAR);
     player.roomId = spaceBar.id;
     player.experimentalLastCombatRoomId = room.id;
-    player.scrap = 999;
+    player.scrap = 99;
     const encounter = { npcLevel: 1 };
     const game = {
-        ...shopGame(player), activeSector0Shop: 'SPACE_BAR',
-        experimentalEncounterStates: new Map([[room.id, encounter]]),
-        reconcileExperimentalOrdinaryNPCPopulation() { this.reconciled = (this.reconciled || 0) + 1; }
+        ...shopGame(player), activeSector0Shop: 'SPACE_BAR', camera: { apply() {} },
+        experimentalEncounterStates: new Map([[room.id, encounter]])
     };
-    const reconcile = Game.prototype.reconcileExperimentalOrdinaryNPCPopulation;
-    Game.prototype.reconcileExperimentalOrdinaryNPCPopulation = function () { this.reconciled = (this.reconciled || 0) + 1; };
+    const reconcile = t.mock.method(Game.prototype, 'reconcileExperimentalOrdinaryNPCPopulation', () => {});
+    const save = t.mock.method(Game.prototype, 'saveExperimentalProfile', () => {});
+    const fields = new Map(['space-bar-balance', 'space-bar-round-price', 'btn-buy-round'].map(id => [id, {}]));
+    const previousDocument = globalThis.document;
+    globalThis.document = { getElementById: id => fields.get(id) };
+    t.after(() => { globalThis.document = previousDocument; });
+    const drawCalls = [];
+    const ctx = { save() {}, restore() {}, fillText(text) { drawCalls.push(text); } };
+    const checkDisplay = (round, price, disabled) => {
+        const offer = Game.prototype.getSpaceBarRoundOffer.call(game, player);
+        assert.deepEqual([offer.round, offer.price], [round, price]);
+        Game.prototype.refreshSpaceBarMenu.call(game);
+        assert.equal(fields.get('space-bar-round-price').textContent, String(price));
+        assert.equal(fields.get('btn-buy-round').disabled, disabled);
+        drawCalls.length = 0;
+        Game.prototype.drawExperimentalMessages.call(game, ctx);
+        assert.equal(drawCalls[drawCalls.indexOf(spaceBar.displayText) - 1], String(round));
+    };
+
+    checkDisplay(1, 100, true);
+    const level = player.level;
     assert.equal(Game.prototype.handleSpaceBarRoundIntent.call(game), false);
-    assert.deepEqual([player.scrap, encounter.npcLevel], [999, 1]);
-    player.scrap = 2000;
-    assert.equal(Game.prototype.handleSpaceBarRoundIntent.call(game), true);
-    assert.deepEqual([player.scrap, encounter.npcLevel, game.reconciled], [1000, 2, 1]);
-    assert.equal(Game.prototype.getSpaceBarRoundOffer.call(game, player).price, SPACE_BAR_ROUND_PRICE);
-    assert.equal(Game.prototype.handleSpaceBarRoundIntent.call(game), true);
-    Game.prototype.reconcileExperimentalOrdinaryNPCPopulation = reconcile;
-    assert.deepEqual([player.scrap, encounter.npcLevel, game.reconciled], [0, 3, 2]);
-    assert.equal(Game.prototype.getSpaceBarRoundOffer.call(game, player).price, SPACE_BAR_ROUND_PRICE);
+    assert.deepEqual([player.scrap, encounter.npcLevel, reconcile.mock.callCount(), save.mock.callCount()], [99, 1, 0, 0]);
+    player.scrap = 450;
+    for (const [remaining, round, price, disabled] of [[350, 2, 200, false], [150, 3, 300, true]]) {
+        assert.equal(Game.prototype.handleSpaceBarRoundIntent.call(game), true);
+        assert.deepEqual([player.scrap, encounter.npcLevel, player.level], [remaining, round, level]);
+        checkDisplay(round, price, disabled);
+    }
+    assert.equal(reconcile.mock.callCount(), 2);
+    assert.equal(save.mock.callCount(), 2);
 });
 
 test('Buy A Round advances future Spraak levels only after successful purchases', () => {
@@ -247,7 +265,7 @@ test('Buy A Round advances future Spraak levels only after successful purchases'
     Object.assign(player, {
         roomId: spaceBar.id,
         experimentalLastCombatRoomId: room.id,
-        scrap: SPACE_BAR_ROUND_PRICE * 2
+        scrap: SPACE_BAR_ROUND_PRICE * 3
     });
     const encounter = { npcLevel: 1 };
     const anchor = new Asteroid(400, 500, 'large');
