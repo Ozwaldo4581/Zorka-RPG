@@ -777,6 +777,12 @@ export class Player {
         return this.applyLevelUpgrade('shield');
     }
 
+    getMovementThrust(inputX, inputY, movementAxisMode) {
+        if (movementAxisMode !== 'ABSOLUTE') return this.getDirectionalThrust(inputX, inputY);
+        const thrust = this.getEffectiveThrust();
+        return { x: inputX * thrust, y: inputY * thrust };
+    }
+
     getDirectionalThrust(inputX, inputY) {
         const effectiveThrust = this.getEffectiveThrust();
         const cos = Math.cos(this.rotation);
@@ -1034,9 +1040,9 @@ export class Player {
                 }
 
                 if (Math.abs(lsX) > deadzone || Math.abs(lsY) > deadzone) {
-                    const thrust = this.getEffectiveThrust();
-                    fx += lsX * thrust;
-                    fy += lsY * thrust;
+                    const force = this.getMovementThrust(lsX, lsY, movementAxisMode);
+                    fx += force.x;
+                    fy += force.y;
                     this.isThrusting = true;
                 }
 
@@ -1075,12 +1081,7 @@ export class Player {
                 const inputY = Number(Boolean(keys['KeyS'])) - Number(Boolean(keys['KeyW']));
                 if (inputX !== 0 || inputY !== 0) {
                     this.emergencyBrakeActive = false;
-                    const force = movementAxisMode === 'ABSOLUTE' && !aimTarget
-                        ? {
-                            x: inputX * this.getEffectiveThrust(),
-                            y: inputY * this.getEffectiveThrust()
-                        }
-                        : this.getDirectionalThrust(inputX, inputY);
+                    const force = this.getMovementThrust(inputX, inputY, movementAxisMode);
                     fx += force.x;
                     fy += force.y;
                     this.isThrusting = true;
@@ -1125,9 +1126,9 @@ export class Player {
                 }
 
                 if (Math.abs(lsX) > deadzone || Math.abs(lsY) > deadzone) {
-                    const thrust = this.getEffectiveThrust();
-                    fx += lsX * thrust;
-                    fy += lsY * thrust;
+                    const force = this.getMovementThrust(lsX, lsY, movementAxisMode);
+                    fx += force.x;
+                    fy += force.y;
                     this.isThrusting = true;
                 }
 

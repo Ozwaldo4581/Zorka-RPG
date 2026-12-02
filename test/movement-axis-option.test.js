@@ -2,17 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { Game, MOVEMENT_AXIS_MODE } from '../game.js';
+import { Game, GAME_MODE, MOVEMENT_AXIS_MODE } from '../game.js';
 import { Player } from '../entities/player.js';
 
 const updateKeyboard = (player, {
     keys = {},
+    dt = 0.1,
     mouse = { x: 960, y: 540, m2Held: false },
     mode = MOVEMENT_AXIS_MODE.RELATIVE,
     targetIsValid = () => true
 } = {}) => {
     player.controlMode = 'KEYBOARD';
-    player.update(0.1, {
+    player.update(dt, {
         keys,
         mouse,
         movementAxisMode: mode,
@@ -20,7 +21,7 @@ const updateKeyboard = (player, {
     });
 };
 
-test('movement-axis preference defaults to Relative and accepts only supported values', () => {
+test('movement-axis preference defaults to Newtonian and accepts only supported values', () => {
     const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
     assert.match(source, /this\.movementAxisMode = MOVEMENT_AXIS_MODE\.RELATIVE/);
 
@@ -35,8 +36,8 @@ test('movement-axis preference defaults to Relative and accepts only supported v
 
 test('movement-axis Options controls expose one selected authoritative default', () => {
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-    assert.match(html, /movement-axis-btn selected[^>]+data-movement-axis="RELATIVE"[^>]+aria-pressed="true"/);
-    assert.match(html, /movement-axis-btn" data-movement-axis="ABSOLUTE"[^>]+aria-pressed="false"/);
+    assert.match(html, /movement-axis-btn selected[^>]+data-movement-axis="RELATIVE"[^>]+aria-pressed="true">NEWTONIAN<\/button>/);
+    assert.match(html, /movement-axis-btn" data-movement-axis="ABSOLUTE"[^>]+aria-pressed="false">ABSOLUTE<\/button>/);
 });
 
 test('unlocked Absolute keyboard movement uses world axes independent of mouse aim', () => {
@@ -59,88 +60,114 @@ test('unlocked Absolute keyboard movement uses world axes independent of mouse a
     }
 });
 
-test('Relative and locked Absolute keyboard movement share the existing aim-relative path', () => {
-    const keysToCheck = [
-        { KeyW: true }, { KeyS: true }, { KeyA: true }, { KeyD: true },
-        { KeyW: true, KeyD: true }, { KeyS: true, KeyA: true }
-    ];
-    for (const keys of keysToCheck) {
-        const relative = new Player(0, 0);
-        const lockedAbsolute = new Player(0, 0);
-        relative.rotation = lockedAbsolute.rotation = Math.PI / 3;
-        const target = { x: 100, y: 25, radius: 10 };
-        lockedAbsolute.beginAimLock(target);
+function assertVelocityChange(player, previous, expected) {
+    assert.ok(Math.abs(player.vx - previous.vx - expected[0]) < 1e-9,
+        `expected Δvx ${expected[0]}, got ${player.vx - previous.vx}`);
+    assert.ok(Math.abs(player.vy - previous.vy - expected[1]) < 1e-9,
+        `expected Δvy ${expected[1]}, got ${player.vy - previous.vy}`);
+}
 
-        updateKeyboard(relative, { keys, mode: MOVEMENT_AXIS_MODE.RELATIVE });
-        updateKeyboard(lockedAbsolute, {
-            keys,
-            mode: MOVEMENT_AXIS_MODE.ABSOLUTE,
-            mouse: { x: 960, y: 540, m2Held: true }
-        });
-        assert.ok(Math.abs(relative.vx - lockedAbsolute.vx) < 1e-10, JSON.stringify(keys));
-        assert.ok(Math.abs(relative.vy - lockedAbsolute.vy) < 1e-10, JSON.stringify(keys));
+test('Absolute keyboard thrust stays on world axes through mouse lock, release and invalidation', () => {
+    for (const [keys, expected] of [
+        [{ KeyW: true }, [0, -16]],
+        [{ KeyW: true, KeyD: true }, [16, -16]]
+    ]) {
+        const player = new Player(100, 100);
+        const target = { x: 100, y: 200, radius: 10 };
+        const update = ({ m2Held = false, m2Released = false, targetIsValid = () => true, locked = false } = {}) => {
+            const { vx, vy } = player;
+            updateKeyboard(player, {
+                keys,
+                dt: 0.01,
+                mode: MOVEMENT_AXIS_MODE.ABSOLUTE,
+                mouse: { x: 1500, y: 540, m2Held, m2Released },
+                targetIsValid
+            });
+            assertVelocityChange(player, { vx, vy }, expected);
+            assert.equal(player.rotation, Math.PI / 2);
+            assert.equal(player.aimLockActive, locked);
+        };
+
+        update();
+        player.beginAimLock(target);
+        update({ m2Held: true, locked: true });
+        update({ m2Released: true });
+        player.beginAimLock(target);
+        update({ m2Held: true, targetIsValid: () => false });
     }
 });
 
-test('Absolute movement follows current lock validity without changing existing velocity', () => {
-    const player = new Player(0, 0);
-    player.rotation = Math.PI / 2;
-    const target = { x: 100, y: 0, radius: 10 };
-    player.beginAimLock(target);
-    updateKeyboard(player, {
-        keys: { KeyW: true },
-        mode: MOVEMENT_AXIS_MODE.ABSOLUTE,
-        mouse: { x: 960, y: 540, m2Held: true }
-    });
-    assert.ok(player.vx > 0);
-    const lockedVelocity = { x: player.vx, y: player.vy };
+test('Newtonian keyboard thrust uses the facing from mouse aim with or without a lock', () => {
+    const player = new Player(100, 100);
+    const target = { x: 100, y: 200, radius: 10 };
+    const update = (mouse, expectedRotation, expectedThrust, locked) => {
+        const { vx, vy } = player;
+        updateKeyboard(player, { keys: { KeyW: true, KeyD: true }, mouse });
+        assertVelocityChange(player, { vx, vy }, expectedThrust);
+        assert.equal(player.rotation, expectedRotation);
+        assert.equal(player.aimLockActive, locked);
+    };
 
-    updateKeyboard(player, {
-        keys: { KeyW: true },
-        mode: MOVEMENT_AXIS_MODE.ABSOLUTE,
-        targetIsValid: () => false
-    });
-    assert.equal(player.aimLockActive, false);
-    assert.equal(player.vx, lockedVelocity.x);
-    assert.ok(player.vy < lockedVelocity.y);
+    update({ x: 1500, y: 540 }, Math.PI / 2, [160, 160], false);
+    player.beginAimLock(target);
+    update({ x: 420, y: 540, m2Held: true }, 3 * Math.PI / 2, [-160, -160], true);
 });
 
-test('left stick acceleration uses world axes through every lock transition in both Options modes', () => {
-    const pad = { axes: [0.25, -0.75, 1, 0], buttons: [] };
+test('both controller branches honor the movement setting through every LT lock transition', () => {
     const dt = 0.01;
     for (const mode of Object.values(MOVEMENT_AXIS_MODE)) {
         for (const id of [1, 2]) {
             const player = new Player(100, 100, id);
             player.controlMode = 'GAMEPAD';
-            const thrust = player.getEffectiveThrust();
-            const target = { x: 100, y: 200, radius: 10 };
-            const update = (rotation, locked, targetIsValid = true) => {
+            const target = new Player(200, 100, 3);
+            player.roomId = target.roomId = 'experimental-room-1';
+            const firstPlayer = id === 1 ? player : new Player(0, 0, 1);
+            firstPlayer.controlMode = 'GAMEPAD';
+            const game = Object.assign(Object.create(Game.prototype), {
+                gameState: GAME_MODE.EXPERIMENTAL,
+                players: id === 1 ? [player, target] : [firstPlayer, player, target],
+                asteroids: [],
+                hazards: [],
+                projectiles: []
+            });
+            const pad = {
+                axes: [0.25, -0.75, 1, 0],
+                buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }))
+            };
+            const gamepads = id === 1 ? [pad] : [{ axes: [0, 0, 0, 0], buttons: [] }, pad];
+            const impulse = player.getEffectiveThrust() * dt;
+            const update = (lt, rotation, locked, newtonianAxes) => {
+                pad.buttons[6].value = lt;
                 const { vx, vy } = player;
+                game.updateControllerAimLock(player, game.getAssignedGamepad(player, gamepads));
                 player.update(dt, {
-                    gamepads: [pad],
+                    gamepads,
+                    others: game.players,
                     movementAxisMode: mode,
-                    worldRules: { wrap: false },
-                    isAimTargetValid: () => targetIsValid
+                    worldRules: { wrap: false, usesRooms: true },
+                    isAimTargetValid: candidate => game.isValidAimLockTarget(player, candidate)
                 });
-                assert.ok(Math.abs((player.vx - vx) / dt - 0.25 * thrust) < 1e-10);
-                assert.ok(Math.abs((player.vy - vy) / dt + 0.75 * thrust) < 1e-10);
+                const axes = mode === MOVEMENT_AXIS_MODE.ABSOLUTE ? [0.25, -0.75] : newtonianAxes;
+                assertVelocityChange(player, { vx, vy }, axes.map(axis => axis * impulse));
                 assert.ok(Math.abs(player.rotation - rotation) < 1e-10);
-                assert.equal(player.aimLockActive, locked);
+                assert.equal(player.lockedAimTarget, locked ? target : null);
+            };
+            const aimTargetRight = () => {
+                target.x = player.x + 100;
+                target.y = player.y;
             };
 
-            update(Math.PI / 2, false);
-            player.updateControllerAimLockTrigger(1, 0.65, 0.25);
-            player.beginAimLock(target);
+            update(0, Math.PI / 2, false, [0.75, 0.25]);
+            aimTargetRight();
+            update(1, Math.PI / 2, true, [0.75, 0.25]);
             target.x = player.x;
-            update(Math.PI, true);
-            target.x = player.x - 100;
-            target.y = player.y;
-            update(3 * Math.PI / 2, true);
-            player.updateControllerAimLockTrigger(0, 0.65, 0.25);
-            update(Math.PI / 2, false);
-            player.updateControllerAimLockTrigger(1, 0.65, 0.25);
-            player.beginAimLock(target);
-            update(Math.PI / 2, false, false);
+            target.y = player.y + 100;
+            update(1, Math.PI, true, [-0.25, 0.75]);
+            update(0, Math.PI / 2, false, [0.75, 0.25]);
+            aimTargetRight();
+            update(1, Math.PI / 2, true, [0.75, 0.25]);
+            target.isDead = true;
+            update(1, Math.PI / 2, false, [0.75, 0.25]);
         }
     }
 });

@@ -26,7 +26,7 @@ const updateKeyboard = (player, { targetIsValid = () => true, mouse = {}, keys =
 
 const updateController = (player, pad, targetIsValid = () => true) => {
     player.controlMode = 'GAMEPAD';
-    player.update(0.1, { mouse: mouseInput(), gamepads: [pad], isAimTargetValid: targetIsValid });
+    player.update(0.1, { mouse: mouseInput(), gamepads: [pad], isAimTargetValid: targetIsValid, movementAxisMode: 'ABSOLUTE' });
 };
 
 test('keyboard movement remains aim-relative with a valid lock', () => {
@@ -70,7 +70,7 @@ test('invalid and failed mouse locks retain aim-relative movement', () => {
     assert.ok(Math.abs(failed.vy) < 1e-10);
 });
 
-test('controller movement uses world axes with a valid lock', () => {
+test('Absolute controller movement uses world axes with a valid lock', () => {
     const player = new Player(100, 100);
     const pad = gamepadInput();
 
@@ -217,7 +217,7 @@ test('controller disconnect during a search or lock requires LT release before r
     }
 });
 
-test('searching and held LT after invalidation preserve world-space thrust', () => {
+test('searching and held LT after invalidation preserve Absolute thrust', () => {
     const player = new Player(100, 100);
     const pad = gamepadInput();
 
