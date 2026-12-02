@@ -15,6 +15,7 @@ import {
     slideVelocity,
     reflectVelocity,
     sweptCircleSegmentIntersection,
+    sweptCircleContactTime,
     isLineBlockedByWalls
 } from './physics.js';
 import { CircleSpatialHash, forEachNearbyCirclePair } from './world/spatial_hash.js';
@@ -5437,15 +5438,24 @@ export class Game {
             }, 0, true);
         }
 
-        // Projectiles vs Players (PvP)
+        // Projectiles vs Players
         for (let i = activeProjectiles.length - 1; i >= 0; i--) {
             const p = activeProjectiles[i];
             if (!p || p.isRemoved || p.hasDetonated) continue;
             if (p.isUtilityEventHorizon) continue;
+            const laserContacts = this.gameState === GAME_MODE.EXPERIMENTAL && p.isLaser
+                && !p.isDecoy && !p.isMissile && !p.isSkinnyMissile && !(p.aoeRadius > 0) ? [] : null;
+            const laserStart = laserContacts && { x: p.previousX ?? p.x, y: p.previousY ?? p.y };
             for (let player of Game.prototype.getExperimentalCandidates.call(this, p, 'players', this.players)) {
                 if (!player || player.isDead || player.isEliminated || player.isIntangible() || p.owner === player) continue;
                 if (!Game.prototype.isHostileTarget.call(this, p.owner, player)) continue;
                 if (!Game.prototype.areExperimentalEntitiesCoLocated.call(this, p, player)) continue;
+                if (laserContacts) {
+                    if (p.laserHullHits?.has(player)) continue;
+                    const time = sweptCircleContactTime(laserStart, p, player);
+                    if (time !== null) laserContacts.push({ player, time });
+                    continue;
+                }
                 if (checkCollision(p, player)) {
                     if (p.isDecoy) {
                         this.createExplosion(p.x, p.y, 60, p.roomId);
@@ -5459,15 +5469,29 @@ export class Game {
                         this.detonateAoEProjectile(p);
                         if (!p.isOrbital) this.removeProjectile(p);
                     } else {
-                        if (!p.isLaser && !p.isOrbital && !p.isTentacle) {
-                            this.removeProjectile(p);
-                        } else if (p.isLaser) {
-                            // Lasers are destroyed by players but pierce everything else
+                        if (p.isLaser || (!p.isOrbital && !p.isTentacle)) {
                             this.removeProjectile(p);
                         }
                         Game.prototype.resolvePlayerDamage.call(this, player, p.damage || 1, p.owner);
                     }
                     if (!p.isTentacle) break;
+                }
+            }
+            if (laserContacts) {
+                const flightX = p.x - laserStart.x;
+                const flightY = p.y - laserStart.y;
+                const directionX = flightX || flightY ? flightX : (p.vx ?? 0);
+                const directionY = flightX || flightY ? flightY : (p.vy ?? 0);
+                laserContacts.sort((first, second) => first.time - second.time
+                    || (first.player.x - second.player.x) * directionX
+                        + (first.player.y - second.player.y) * directionY);
+                for (const { player } of laserContacts) {
+                    const result = Game.prototype.resolvePlayerDamage.call(this, player, p.damage || 1, p.owner);
+                    if (result?.shieldsConsumed > 0) {
+                        this.removeProjectile(p);
+                        break;
+                    }
+                    if (result?.hpLost > 0) (p.laserHullHits ??= new WeakSet()).add(player);
                 }
             }
         }

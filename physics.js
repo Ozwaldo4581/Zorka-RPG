@@ -33,6 +33,26 @@ export function checkCollision(a, b) {
     return distance < (a.radius + b.radius);
 }
 
+// First contact for a moving circle against a stationary circle, normalized to the step.
+export function sweptCircleContactTime(from, to, target) {
+    const offsetX = from.x - target.x;
+    const offsetY = from.y - target.y;
+    const radius = to.radius + target.radius;
+    const separation = offsetX * offsetX + offsetY * offsetY - radius * radius;
+    if (separation < 0) return 0;
+
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const travelSquared = dx * dx + dy * dy;
+    const approach = offsetX * dx + offsetY * dy;
+    if (approach >= 0) return null;
+
+    const discriminant = approach * approach - travelSquared * separation;
+    if (discriminant <= 0) return null;
+    const time = (-approach - Math.sqrt(discriminant)) / travelSquared;
+    return time < 1 ? time : null;
+}
+
 // Newtonian update with no friction
 export function updateNewtonian(entity, dt, thrustForce = { x: 0, y: 0 }, worldRules = null) {
     // a = F / m (m = 1 for simplicity)
