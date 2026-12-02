@@ -6,7 +6,7 @@ Current technical reference reconciled against `main` at commit [`2fd424c`](http
 
 Plain ES modules, Vite, browser-based local-first runtime. `main.js` constructs `Game('game-container')` on window load and calls `start()`. `index.html` owns DOM layout, menu controls and the module entry. `Game` loads assets, orchestrates screens and runs gameplay.
 
-Adventure and Options are the supported menu routes. Arcade, Arena and Local PvP artwork is disabled, noninteractive and excluded from navigation. `EXPERIMENTAL` is the internal Adventure identifier; existing mode constants and older tests/helpers may remain. Do not confuse retained internals with active product routes. Online multiplayer is not supported; `network_manager.js` is legacy.
+Adventure and Options are the supported menu routes. Arcade, Arena and Local PvP artwork is disabled, noninteractive and excluded from navigation. `EXPERIMENTAL` is the internal Adventure identifier; existing mode constants and older tests/helpers may remain. Do not confuse retained internals with active product routes. The private co-op playtest uses the Adventure runtime with a separate host transport. `network_manager.js` is legacy.
 
 ## 2. State ownership and boundaries
 
@@ -80,3 +80,11 @@ At this reviewed commit, browser-default behavior still lives partly in `rosebud
 ## 8. Known verification gaps at this snapshot
 
 The user's earlier Codex run reported 227/229 tests passing. Source inspection confirms two stale assertions at the reviewed commit: the Specter fixture skips the pre-death recovery handoff, and the Scrap Magnet test expects the former 30-length radius. Fix the assertions against the intentional rules, not the gameplay. This document does not assert that tests or build warnings are fixed. Check the current branch and rerun tests/build after any in-flight maintenance is merged.
+
+## Private Adventure co-op playtest
+
+The co-op host runs the existing Adventure `Game.update()` at 60 Hz in Node. The host owns rooms, encounter state, projectiles, damage, rewards and purchases. The active areas are the union of participants' rooms and nearby combat space from terminal hallways. Sector 1 and all four Sector 0 terminals remain open. A session starts at encounter level one. Pilots use fresh progression and session memory, independent of the solo profile store.
+
+Co-op lasers use the pilots' host-side camera bounds for visibility, and Event Horizon uses its owner's bounds. Human weapon contacts and locks exclude allies. Confirmed deaths retain the solo two-second respawn timer, protection, Scrap loss and recovery formula. A co-op death leaves the shared world intact and replaces only the deceased pilot's previous recovery Specter. Ordinary Specter drops use the human killer's Scrap. An NPC-credited ordinary Specter kill has no human Scrap balance to use.
+
+One unacknowledged snapshot is allowed per connection. The next snapshot reflects current state when the client acknowledges the previous one. The browser currently displays a lightweight tactical view and personal status from full snapshots. WebSocket protocol v1 uses a monotonically increasing host tick. The first admission message includes the complete current state. Later complete snapshots replace it, so resuming updates after a slow delivery cannot reapply an older pickup or omit a still-live projectile. Short-lived presentation effects can pass between snapshots. See [Co-op playtest setup](COOP_PLAYTEST.md).

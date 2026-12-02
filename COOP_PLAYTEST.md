@@ -1,0 +1,52 @@
+# Private Adventure co-op playtest
+
+The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
+
+## One-time internet setup
+
+On the host computer, create a named Cloudflare Tunnel in the Cloudflare dashboard for a domain you manage. Add a published application route from a stable hostname such as `coop.example.com` to `http://127.0.0.1:8787`. In an elevated PowerShell window on that computer, use the dashboard's Windows install command to register the connector as a service.
+
+```powershell
+cloudflared.exe service install <tunnel-token-from-dashboard>
+```
+
+Confirm that the connector status is Healthy and that the public hostname accepts WebSocket upgrades. Set up the test itch.io page, open its embedded game and read `location.origin` in the game's own frame. Use that exact HTTPS origin in the host configuration.
+
+Run this from PowerShell with the tunnel connector running. Replace the example embed origin with the measured value.
+
+```powershell
+$env:ZORKA_COOP_ORIGINS = 'https://example-embed-origin.invalid'
+npm run host:coop
+```
+
+The terminal displays the local address, a freshly generated room code and a separate private host claim. Share the room code only. The origin allowlist supports comma-separated origins. Ctrl+C ends the session.
+
+## Production ZIP
+
+Use the tunnel hostname in the browser build and package the files inside `dist`.
+
+```powershell
+$env:VITE_COOP_ENDPOINT = 'wss://coop.example.com'
+npm run build
+Compress-Archive -Path dist\* -DestinationPath zorka-coop-itch.zip -Force
+```
+
+Verify that `index.html` and `assets/` are at the archive root, then use an authorized itch.io HTML5 test upload. Keep the tunnel connector credentials on the host.
+
+## Reconnect and session timing
+
+Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. The host pauses simulation when everyone disconnects, and seat reservation time keeps running. Respawns keep advancing when the connected pilots are dead.
+
+## Baseline and release checks
+
+Initial checkout was clean on branch `work` at `c5ac2c8a9c0bd7dd482f458bb626049c17df689a`. The four focused Adventure suites passed 34 tests. The full baseline passed 258 tests and Vite produced the production build.
+
+The remote acceptance check requires the authorized itch.io test upload, the actual embed origin, a configured stable tunnel, and a browser outside the host network. Join from both browsers, regain focus in the embed, fly, fire, and confirm the same damage and kill. Interrupt the tunnel to exercise reconnection. Try a mismatched protocol version and verify the incompatible-build state.
+
+The local host regressions compare one controlled solo and co-op encounter through a shot, shield damage, NPC destruction, XP and Scrap, human death and respawn. They cover simultaneous deaths, a repeat recovery Specter, allied aim and damage eligibility, concurrent admission, resume takeover, a fifth join, delayed snapshot acknowledgement, and projectile attribution after seat expiry. The co-op client uses a tactical canvas and a compact personal HUD, so presentation and input parity with the full Adventure browser route still need verification.
+
+A three-second loopback stress probe used four WebSocket clients with held thrust and fire, one level-1 enemy and a burst of 100 debris. One receiver withheld acknowledgements while continuing to submit inputs. The other receivers processed 22, 21 and 18 updates, and the stalled receiver processed one. Sampled WebSocket backlog was zero bytes. Input to first shot-bearing snapshot took about 39–102 ms for the three responding clients. Host update time was 173 ms at p95 and 219 ms at maximum across 93 updates, exceeding the 16.7 ms tick budget during this shared Cloud run. These are loopback transport measurements. The four-browser performance acceptance check remains open.
+
+Chromium joined the production preview from two browser pages and completed a controlled fight. The firing pilot received 100 XP and the guest's XP stayed at zero. Four browser pages joined and received flight snapshots during firing and a 100-piece debris burst. For that run, 256 measured host updates had a 43 ms p95 and 603 ms maximum, with 0 bytes observed in the outbound queue. The host shutdown returned the first browser to its join screen. These figures reflect a shared Cloud machine running both the host and Chromium.
+
+The full Node suite passed 262 tests after the medium-asteroid fixture was made deterministic. The fixture advances past collision grace with a stationary asteroid so random velocity cannot move it out of overlap before the check. The production build and ZIP integrity check passed. The local ZIP uses `ws://127.0.0.1:8787`; build a separate ZIP with the named tunnel's WSS endpoint for itch.io.

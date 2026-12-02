@@ -232,6 +232,20 @@
         background: transparent;
         line-height: 0;
       }
+      #main-menu #btn-coop-open {
+        padding: 0.35em 0.65em;
+        color: #172842;
+        font-size: clamp(16px, 3vh, 30px);
+        line-height: 1.2;
+      }
+      #coop-form {
+        display: grid;
+        gap: 0.7rem;
+      }
+      #coop-form label {
+        display: grid;
+        gap: 0.3rem;
+      }
       #main-menu .menu-button img {
         display: block;
         width: calc(var(--notebook-height) * 0.31);
@@ -652,10 +666,22 @@
           <button class="menu-button" id="btn-pvp" aria-label="Local PvP Arena" disabled aria-disabled="true" tabindex="-1" data-noninteractive style="pointer-events: none; opacity: 1;">
             <img src="assets/SharpieLocalPVPArena.png" alt="" draggable="false">
           </button>
+          <button class="menu-button" id="btn-coop-open">Join Co-op</button>
           <button class="menu-button" id="btn-main-options-open" aria-label="Options">
             <img src="assets/SharpieOptions.png" alt="" draggable="false">
           </button>
         </div>
+      </div>
+
+      <div id="coop-menu" class="hidden">
+        <h1>Join Co-op</h1>
+        <form id="coop-form">
+          <label>Room code <input name="roomCode" maxlength="8" required autocomplete="off"></label>
+          <label>Host claim (host only) <input name="hostClaim" type="password" maxlength="48" autocomplete="off"></label>
+          <button class="menu-button" type="submit">Join</button>
+          <button class="menu-button" type="button" id="btn-coop-back">Back</button>
+        </form>
+        <p id="coop-status" role="status"></p>
       </div>
 
       <div id="arcade-menu" class="hidden">
@@ -1057,5 +1083,11 @@
     <script src="https://storage.googleapis.com/rosebud_staticfiles/ImageGenerator.js"></script>
     <script src="https://storage.googleapis.com/rosebud_staticfiles/ProgressLogger.js"></script>
     <script src="https://storage.googleapis.com/rosebud_staticfiles/OGP.js"></script>
-  </body>
+    <section id="coop-flight" hidden style="position: fixed; inset: 0; z-index: 10000; background: #090f1a; color: white; text-align: center;">
+    <output></output>
+    <button type="button">Leave Co-op</button>
+    <div data-coop-shop></div>
+    <canvas tabindex="0" aria-label="Co-op flight" width="1280" height="720" style="display: block; width: min(100vw, 166vh); margin: auto; touch-action: none;"></canvas>
+  </section>
+</body>
 </html>
