@@ -223,3 +223,41 @@ test('fixed-width HP layout compresses blocks without overflowing', () => {
     assert.ok(layouts[2].blockWidth > layouts[3].blockWidth);
     assert.ok(layouts[4].gap < 2);
 });
+
+test('ship HUD draws blue Shield segments above green HP and omits the level label', () => {
+    const player = new Player(0, 0);
+    player.configureShields(3, 6);
+    player.shieldCharges = 2;
+    player.currentHP = 8;
+    player.level = 4;
+    player.spawnImmunityTimer = 0;
+    const fills = [];
+    const strokes = [];
+    const ctx = {
+        save() {}, restore() {},
+        fillText() { assert.fail('The health display should contain only segments'); },
+        fillRect(x, y, width, height) { fills.push({ y, color: this.fillStyle }); },
+        strokeRect(x, y, width, height) { strokes.push(this.strokeStyle); }
+    };
+    const draw = options => {
+        fills.length = strokes.length = 0;
+        player.drawShipHealthBar(ctx, options);
+        return [
+            'rgba(36, 140, 255, 1)', 'rgba(36, 140, 255, 0.18)',
+            'rgba(46, 214, 103, 1)', 'rgba(46, 214, 103, 0.18)'
+        ].map(color => fills.filter(fill => fill.color === color).length);
+    };
+    assert.deepEqual(draw(), [2, 1, 8, 2]);
+    assert.ok(fills[0].y < fills.at(-1).y);
+    assert.deepEqual(strokes, ['rgba(36, 140, 255, 0.7)', ...Array(2).fill('rgba(46, 214, 103, 0.7)')]);
+
+    const game = makeDamageGame([player]);
+    Game.prototype.resolvePlayerDamage.call(game, player, 1);
+    assert.deepEqual(draw(), [1, 2, 8, 2]);
+    Game.prototype.resolvePlayerDamage.call(game, player, 2);
+    assert.deepEqual(draw(), [0, 3, 7, 3]);
+    assert.deepEqual(draw({ showShields: false }), [0, 0, 7, 3]);
+    player.level = 0;
+    player.configureShields(0, 6);
+    assert.deepEqual(draw(), [0, 0, 7, 3]);
+});

@@ -139,8 +139,8 @@ test('Spraak rendering has no target pointer while retaining hook state', () => 
     assert.equal(strokes, 0);
     assert.ok(spraak.target);
     assert.equal(spraak.currentHP, hpBefore);
-    assert.equal(fills.filter(fill => fill.style === '#248cff').length, 1);
-    assert.equal(fills.filter(fill => fill.style === 'rgba(36, 140, 255, 0.18)').length, 1);
+    assert.equal(fills.filter(fill => fill.style === 'rgba(46, 214, 103, 1)').length, 1);
+    assert.equal(fills.filter(fill => fill.style === 'rgba(46, 214, 103, 0.18)').length, 1);
 
     fills.length = 0;
     spraak.isDead = true;

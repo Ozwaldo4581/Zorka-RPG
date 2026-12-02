@@ -1017,6 +1017,13 @@ export class Game {
                 this.mouse.m2Released = wasHeld;
             }
         });
+        // Track pointer modality for control hints, including touch on hybrid devices.
+        window.addEventListener('pointerdown', (e) => {
+            this.hudPointerType = e.pointerType;
+        });
+        window.addEventListener('pointermove', (e) => {
+            if (e.pointerType === 'mouse') this.hudPointerType = 'mouse';
+        });
         this.canvas.addEventListener('pointerdown', (e) => this.handleTouchPointerDown(e));
         this.canvas.addEventListener('pointermove', (e) => this.handleTouchPointerMove(e));
         this.canvas.addEventListener('pointerup', (e) => this.handleTouchPointerEnd(e));
@@ -5872,6 +5879,7 @@ export class Game {
                 {
                     usesRooms: this.gameState === GAME_MODE.EXPERIMENTAL,
                     owner: this.players[0],
+                    mouseFiringPlayer: this.getHudMouseFiringPlayer(),
                     rooms: this.experimentalRooms,
                     hazards: this.hazards,
                     gameMode: this.gameState,
@@ -5935,6 +5943,13 @@ export class Game {
             && Number.isFinite(target.y)
             && this.isValidAimLockTarget(mousePlayer, target)
         );
+    }
+
+    getHudMouseFiringPlayer() {
+        const usesMouse = this.hudPointerType
+            ? this.hudPointerType === 'mouse'
+            : window.matchMedia?.('(pointer: fine)').matches;
+        return usesMouse ? this.getMouseControlledPlayer() : null;
     }
 
     getMouseControlledPlayer() {
@@ -6090,8 +6105,11 @@ export class Game {
         visible(source('asteroids', this.asteroids)).forEach(a => a.draw(ctx, this.assets, camera));
         visible(source('hazards', this.hazards)).forEach(h => h.draw(ctx, this.assets, camera));
         visible(source('projectiles', this.projectiles)).forEach(p => p.draw(ctx, this.assets, camera));
+        const drawPrimaryAmmo = this.hud.drawPrimaryAmmo.bind(this.hud);
         visible(source('players', this.players)).forEach(p => {
-            if (!p.isDead && !p.isEliminated) p.draw(ctx, this.assets, camera);
+            if (!p.isDead && !p.isEliminated) {
+                p.draw(ctx, this.assets, camera, p.isNPC || p.isEventHorizon ? undefined : drawPrimaryAmmo);
+            }
         });
         visible(source('vfx', this.vfx)).forEach(v => v.draw(ctx, this.assets, camera));
         if (this.gameState === GAME_MODE.EXPERIMENTAL) this.drawExperimentalDialogue(ctx, camera, renderContext);

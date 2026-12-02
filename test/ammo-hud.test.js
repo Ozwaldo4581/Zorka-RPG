@@ -2,15 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Player, UTILITY_IDS } from '../entities/player.js';
+import { Game } from '../game.js';
 import { HUD } from '../ui/hud.js';
 
 const context = () => ({
-    fills: [], strokes: [], texts: [],
+    fills: [], strokes: [], texts: [], globalAlpha: 1,
     save() {}, restore() {},
     measureText(value) { return { width: String(value).length * 8 }; },
     fillRect(x, y, width, height) { this.fills.push({ x, y, width, height, color: this.fillStyle }); },
     strokeRect(x, y, width, height) { this.strokes.push({ x, y, width, height, color: this.strokeStyle, lineWidth: this.lineWidth }); },
-    fillText(value, x, y) { this.texts.push({ value: String(value), x, y, color: this.fillStyle }); }
+    fillText(value, x, y) { this.texts.push({ value: String(value), x, y, color: this.fillStyle, alpha: this.globalAlpha }); }
 });
 
 test('Speed meter adds one presentation cube for every Player Speed upgrade', () => {
@@ -24,11 +25,12 @@ test('Speed meter adds one presentation cube for every Player Speed upgrade', ()
     }
 });
 
-test('ammo cubes derive filled and spent positions from Player clip state', () => {
+test('Missile ammo cubes derive filled and spent positions from its independent clip', () => {
     const player = new Player(0, 0);
-    player.clipRounds = 8;
+    player.missileLevel = 12;
+    player.missileAmmo = 8;
     const ctx = context();
-    new HUD().drawAmmoMeter(ctx, player.getPrimaryAmmoState(), 100, 50, 76);
+    new HUD().drawAmmoMeter(ctx, player.getMissileAmmoState(), 100, 50, 76);
     assert.equal(ctx.fills.length, 12);
     assert.equal(ctx.fills.filter(fill => fill.color === '#9a9a9a').length, 8);
     assert.equal(ctx.strokes.length, 4);
@@ -45,6 +47,72 @@ test('ammo reload countdown clamps at zero and formats authoritative time to two
     hud.drawAmmoMeter(completed, { capacity: 4, ammo: 4, reloadRemaining: -0.01 }, 100, 50, 76);
     assert.equal(completed.texts.length, 0);
     assert.equal(completed.fills.length, 4);
+});
+
+test('ship ammo follows the equipped primary through firing, reload and weapon switching', () => {
+    const player = new Player(0, 0);
+    const hud = new HUD();
+    const draw = now => {
+        const ctx = context();
+        player.drawShipHealthBar(ctx, {
+            drawPrimaryAmmo: (ctx, ammo, x, y) => hud.drawPrimaryAmmo(ctx, ammo, x, y, now)
+        });
+        assert.equal(ctx.texts.length, 1);
+        const [text] = ctx.texts;
+        assert.equal(text.x, 68);
+        assert.equal(text.y, player.radius * 2 + 14);
+        assert.equal(text.color, '#f2f2f2');
+        return text;
+    };
+
+    player.clipRounds = 8;
+    assert.equal(draw(0).value, '8/12');
+    player.clipRounds--;
+    assert.equal(draw(0).value, '7/12');
+    player.clipReloadTimer = 1;
+    assert.equal(draw(0).value, 'R');
+    assert.ok(draw(0).alpha > draw(Math.PI / 0.01).alpha);
+    player.clipReloadTimer = 0;
+    player.clipRounds = 12;
+    assert.equal(draw(0).value, '12/12');
+    player.weaponPurchaseTiers.Laser = 1;
+    assert.ok(player.selectPrimaryWeapon('Laser'));
+    assert.equal(draw(0).value, '6/6');
+});
+
+test('M1 follows the equipped primary slot and is suppressed for controller and touch', () => {
+    const player = new Player(0, 0);
+    const hud = new HUD();
+    const game = {
+        players: [player],
+        hudPointerType: 'mouse',
+        getMouseControlledPlayer: Game.prototype.getMouseControlledPlayer
+    };
+    const draw = () => {
+        const ctx = context();
+        hud.drawPowerUpMeter(ctx, player, 960, 980, 6, Game.prototype.getHudMouseFiringPlayer.call(game));
+        return ctx;
+    };
+    player.controlMode = 'KEYBOARD';
+    player.weaponPurchaseTiers.Laser = 1;
+    player.weaponPurchaseTiers.Missile = 1;
+    player.syncPurchasedWeaponBonuses();
+    player.missileReloadTimer = 2.5;
+    player.clipReloadTimer = 1.5;
+    for (const weapon of ['Ballistic', 'Laser']) {
+        assert.ok(player.selectPrimaryWeapon(weapon));
+        const [slot] = hud.getPrimaryWeaponBoxes(player);
+        const ctx = draw();
+        const abovePrimary = ctx.texts.filter(text => text.x === slot.x + slot.width / 2 && text.y < slot.y);
+        assert.deepEqual(abovePrimary.map(text => [text.value, text.y]), [['M1', slot.y - 8]]);
+        assert.ok(ctx.texts.some(text => text.value === '2.50'));
+        assert.equal(ctx.fills.filter(fill => fill.color === '#9a9a9a').length, 0);
+    }
+    player.controlMode = 'GAMEPAD';
+    assert.ok(!draw().texts.some(text => text.value === 'M1'));
+    player.controlMode = 'KEYBOARD';
+    game.hudPointerType = 'touch';
+    assert.ok(!draw().texts.some(text => text.value === 'M1'));
 });
 
 test('gameplay HUD composes selected primary, Utilities, then optional Missile', () => {

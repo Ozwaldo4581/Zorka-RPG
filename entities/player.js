@@ -2353,56 +2353,51 @@ export class Player {
         ctx.restore();
     }
 
-    drawShipHealthBar(ctx, { showShields = true } = {}) {
+    drawShipHealthBar(ctx, { showShields = true, drawPrimaryAmmo } = {}) {
         ctx.save();
-        const hpBarWidth = 120;
-        const hpBarHeight = 8;
-        const hpBarY = this.radius * 2 + 10;
-        const hpBarX = -hpBarWidth / 2;
-        const hpBarRight = hpBarX + hpBarWidth;
-        const { blockCount: maxHP, gap, blockWidth } = getHPBlockLayout(this.maxHP, hpBarWidth);
-        const currentHP = Math.max(0, Math.min(maxHP, Math.floor(this.currentHP || 0)));
+        const barWidth = 120;
+        const shieldY = this.radius * 2 + 10;
+        const hasShieldBar = showShields && this.maxShieldCharges > 0;
+        const hpY = hasShieldBar ? shieldY + 16 : shieldY;
 
-        for (let index = 0; index < maxHP; index++) {
-            const blockX = hpBarX + index * (blockWidth + gap);
-            const renderedWidth = index === maxHP - 1 ? hpBarRight - blockX : blockWidth;
-            ctx.fillStyle = index < currentHP ? '#248cff' : 'rgba(36, 140, 255, 0.18)';
-            const pulseScale = index === currentHP - 1 ? this.getDamagePulseScale(this.hullLossPulseTimer) : 1;
-            const pulseWidth = renderedWidth * pulseScale;
-            const pulseHeight = hpBarHeight * pulseScale;
-            ctx.fillRect(
-                blockX - (pulseWidth - renderedWidth) / 2,
-                hpBarY - (pulseHeight - hpBarHeight) / 2,
-                pulseWidth,
-                pulseHeight
-            );
-            if (index >= currentHP && renderedWidth >= 1) {
-                ctx.strokeStyle = 'rgba(36, 140, 255, 0.7)';
-                ctx.lineWidth = Math.min(1, renderedWidth);
-                ctx.strokeRect(blockX, hpBarY, renderedWidth, hpBarHeight);
-            }
+        if (hasShieldBar) {
+            this.drawShipStatusSegments(ctx, shieldY, barWidth, this.shieldCharges,
+                this.maxShieldCharges, '36, 140, 255', this.shieldLossPulseTimer);
         }
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 16px Orbitron';
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'right';
-        ctx.fillText(`${this.level}`, hpBarX - 8, hpBarY + hpBarHeight / 2);
-        if (showShields) {
-            ctx.textAlign = 'left';
-            const shieldTextX = hpBarRight + 8;
-            const shieldTextY = hpBarY + hpBarHeight / 2;
-            ctx.save();
-            ctx.translate(shieldTextX, shieldTextY);
-            const shieldPulseScale = this.getDamagePulseScale(this.shieldLossPulseTimer);
-            ctx.scale(shieldPulseScale, shieldPulseScale);
-            ctx.fillText(`${this.shieldCharges}/${this.maxShieldCharges}`, 0, 0);
-            ctx.restore();
-        }
+        this.drawShipStatusSegments(ctx, hpY, barWidth, this.currentHP,
+            this.maxHP, '46, 214, 103', this.hullLossPulseTimer);
+        drawPrimaryAmmo?.(ctx, this.getPrimaryAmmoState(), barWidth / 2 + 8, shieldY + 4);
         ctx.restore();
     }
 
-    draw(ctx, assets, camera) {
+    drawShipStatusSegments(ctx, y, width, current, maximum, color, pulseTimer) {
+        const height = 8;
+        const left = -width / 2;
+        const { blockCount, gap, blockWidth } = getHPBlockLayout(maximum, width);
+        const filled = Math.max(0, Math.min(blockCount, Math.floor(current || 0)));
+
+        for (let index = 0; index < blockCount; index++) {
+            const blockX = left + index * (blockWidth + gap);
+            const renderedWidth = index === blockCount - 1 ? width / 2 - blockX : blockWidth;
+            ctx.fillStyle = `rgba(${color}, ${index < filled ? 1 : 0.18})`;
+            const pulseScale = index === filled - 1 ? this.getDamagePulseScale(pulseTimer) : 1;
+            const pulseWidth = renderedWidth * pulseScale;
+            const pulseHeight = height * pulseScale;
+            ctx.fillRect(
+                blockX - (pulseWidth - renderedWidth) / 2,
+                y - (pulseHeight - height) / 2,
+                pulseWidth,
+                pulseHeight
+            );
+            if (index >= filled && renderedWidth >= 1) {
+                ctx.strokeStyle = `rgba(${color}, 0.7)`;
+                ctx.lineWidth = Math.min(1, renderedWidth);
+                ctx.strokeRect(blockX, y, renderedWidth, height);
+            }
+        }
+    }
+
+    draw(ctx, assets, camera, drawPrimaryAmmo) {
         if (!this.isSpecterVisible()) return;
         // Draw Ghosts
         this.ghosts.forEach(ghost => {
@@ -2459,7 +2454,7 @@ export class Player {
         }
 
         // Ship-attached status uses this same wrapped camera transform as the ship and shield.
-        this.drawShipHealthBar(ctx);
+        this.drawShipHealthBar(ctx, { drawPrimaryAmmo });
 
         // Spawn Immunity Flashing
         if (this.spawnImmunityTimer > 0) {
