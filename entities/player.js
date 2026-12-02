@@ -93,8 +93,7 @@ export class Player {
         this.experimentalSpecterRecoveryTarget = null;
         this.experimentalSpecterWanderTimer = 0;
         this.lockedAimTarget = null;
-        this.controllerAimLockLatched = false;
-        this.controllerAimLockArmed = true;
+        this.controllerAimLockPhase = 'ARMED';
         this.faceButtonState = [false, false, false, false];
         
         // Power-up System
@@ -695,26 +694,25 @@ export class Player {
 
     resetControllerAimLock(requireRelease = false) {
         this.clearAimLock();
-        this.controllerAimLockLatched = false;
-        this.controllerAimLockArmed = !requireRelease;
+        this.controllerAimLockPhase = requireRelease ? 'AWAITING_RELEASE' : 'ARMED';
     }
 
     updateControllerAimLockTrigger(value, acquireThreshold, releaseThreshold) {
         if (value <= releaseThreshold) {
-            if (this.controllerAimLockLatched || !this.controllerAimLockArmed) this.clearAimLock();
-            this.controllerAimLockLatched = false;
-            this.controllerAimLockArmed = true;
+            if (this.controllerAimLockPhase !== 'ARMED') this.resetControllerAimLock();
             return false;
         }
 
-        if (value >= acquireThreshold && this.controllerAimLockArmed) {
+        if (value >= acquireThreshold && this.controllerAimLockPhase === 'ARMED') {
             this.clearAimLock();
-            this.controllerAimLockLatched = true;
-            this.controllerAimLockArmed = false;
-            return true;
+            this.controllerAimLockPhase = 'SEARCHING';
         }
 
-        return false;
+        return this.controllerAimLockPhase === 'SEARCHING';
+    }
+
+    acquireControllerAimLock(target) {
+        if (this.beginAimLock(target)) this.controllerAimLockPhase = 'ACQUIRED';
     }
 
     getControllerAimDirection(gamepad, deadzone = 0.15) {

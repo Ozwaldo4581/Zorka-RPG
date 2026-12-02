@@ -116,25 +116,108 @@ test('target locking rotates player movement while preserving NPC steering', () 
     assert.ok(npc.vy > 0);
 });
 
-test('LT hysteresis consumes one attempt until release', () => {
-    const player = new Player(0, 0);
+const setupControllerLock = () => {
+    const player = new Player(100, 100);
+    const targetA = new Player(200, 100, 3);
+    const targetB = new Player(100, 200, 4);
+    const game = Object.assign(Object.create(Game.prototype), {
+        players: [player, targetA, targetB],
+        asteroids: [],
+        hazards: [],
+        projectiles: []
+    });
+    const aim = (value, rightX, rightY) => {
+        const pad = gamepadInput({ rightX, rightY });
+        pad.buttons[6].value = value;
+        game.updateControllerAimLock(player, pad);
+        player.controlMode = 'GAMEPAD';
+        player.update(0, { gamepads: [pad], isAimTargetValid: target => game.isValidAimLockTarget(player, target) });
+    };
+    return { game, player, targetA, targetB, aim };
+};
 
-    assert.equal(player.updateControllerAimLockTrigger(0.4, 0.65, 0.25), false);
-    assert.equal(player.updateControllerAimLockTrigger(0.65, 0.65, 0.25), true);
-    assert.equal(player.updateControllerAimLockTrigger(1, 0.65, 0.25), false);
-    player.beginAimLock({ x: 10, y: 0 });
-    player.resolveAimLock(() => false);
-    assert.equal(player.aimLockActive, false);
-    assert.equal(player.updateControllerAimLockTrigger(1, 0.65, 0.25), false);
-    player.beginAimLock({ x: 10, y: 0 });
-    assert.equal(player.updateControllerAimLockTrigger(0.4, 0.65, 0.25), false);
-    assert.equal(player.aimLockActive, true);
-    assert.equal(player.updateControllerAimLockTrigger(0.25, 0.65, 0.25), false);
-    assert.equal(player.aimLockActive, false);
-    assert.equal(player.updateControllerAimLockTrigger(0.65, 0.65, 0.25), true);
+test('held LT acquires a target after sweeping from an initial miss', () => {
+    const { player, targetA, aim } = setupControllerLock();
+
+    aim(0.65, -1, 0);
+    assert.equal(player.lockedAimTarget, null);
+    aim(1, 1, 0);
+    assert.equal(player.lockedAimTarget, targetA);
 });
 
-test('failed LT acquisition and held LT after invalidation preserve world-space thrust without reacquiring', () => {
+test('LT keeps searching in the hysteresis band after crossing 65%', () => {
+    const { player, targetA, aim } = setupControllerLock();
+
+    aim(0.4, 1, 0);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.65, -1, 0);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.4, 1, 0);
+    assert.equal(player.lockedAimTarget, targetA);
+});
+
+test('held LT keeps target A when aimed at target B, then release rearms', () => {
+    const { player, targetA, targetB, aim } = setupControllerLock();
+
+    aim(0.65, 1, 0);
+    assert.equal(player.lockedAimTarget, targetA);
+    aim(1, 0, 1);
+    assert.equal(player.lockedAimTarget, targetA);
+    aim(0.4, 0, 1);
+    assert.equal(player.lockedAimTarget, targetA);
+    aim(0.25, 0, 1);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.65, 0, 1);
+    assert.equal(player.lockedAimTarget, targetB);
+});
+
+test('releasing LT clears an active search and the next pull can acquire', () => {
+    const { player, targetA, aim } = setupControllerLock();
+
+    aim(0.65, -1, 0);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.25, 1, 0);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.4, 1, 0);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.65, 1, 0);
+    assert.equal(player.lockedAimTarget, targetA);
+});
+
+test('validation clears target A and held LT cannot acquire target B until a fresh pull', () => {
+    const { player, targetA, targetB, aim } = setupControllerLock();
+
+    aim(0.65, 1, 0);
+    assert.equal(player.lockedAimTarget, targetA);
+    targetA.isDead = true;
+    aim(1, 0, 1);
+    assert.equal(player.lockedAimTarget, null);
+    aim(1, 0, 1);
+    assert.equal(player.lockedAimTarget, null);
+    aim(0.25, 0, 1);
+    aim(0.65, 0, 1);
+    assert.equal(player.lockedAimTarget, targetB);
+});
+
+test('controller disconnect during a search or lock requires LT release before reacquiring', () => {
+    for (const rightX of [-1, 1]) {
+        const { game, player, targetA, aim } = setupControllerLock();
+
+        aim(0.65, rightX, 0);
+        assert.equal(player.lockedAimTarget, rightX === 1 ? targetA : null);
+        game.updateControllerAimLock(player, null);
+        assert.equal(player.lockedAimTarget, null);
+        aim(1, 1, 0);
+        assert.equal(player.lockedAimTarget, null);
+        aim(0.4, 1, 0);
+        assert.equal(player.lockedAimTarget, null);
+        aim(0.25, 1, 0);
+        aim(0.65, 1, 0);
+        assert.equal(player.lockedAimTarget, targetA);
+    }
+});
+
+test('searching and held LT after invalidation preserve world-space thrust', () => {
     const player = new Player(100, 100);
     const pad = gamepadInput();
 
@@ -143,13 +226,13 @@ test('failed LT acquisition and held LT after invalidation preserve world-space 
     assert.equal(player.aimLockActive, false);
     assert.ok(Math.abs(player.vx) < 1e-10);
     assert.ok(player.vy < 0);
-    assert.equal(player.updateControllerAimLockTrigger(1, 0.65, 0.25), false);
+    assert.equal(player.updateControllerAimLockTrigger(1, 0.65, 0.25), true);
 
     player.vx = 0;
     player.vy = 0;
     player.x = 100;
     player.y = 100;
-    player.beginAimLock({ x: 200, y: 100, radius: 10 });
+    player.acquireControllerAimLock({ x: 200, y: 100, radius: 10 });
     updateController(player, pad, () => false);
     assert.equal(player.aimLockActive, false);
     assert.ok(Math.abs(player.vx) < 1e-10);
