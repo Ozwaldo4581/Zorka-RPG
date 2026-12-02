@@ -224,7 +224,7 @@ export class Player {
 
     getScrapMagnetRange() {
         const shipLength = this.radius * 2;
-        return shipLength * 10;
+        return shipLength * 13;
     }
 
     getScrapMagnetHomingStrength(distance) {
