@@ -1032,13 +1032,15 @@ export class Player {
                 }
 
                 if (Math.abs(lsX) > deadzone || Math.abs(lsY) > deadzone) {
-                    const force = this.getDirectionalThrust(lsX, lsY);
+                    const force = movementAxisMode === 'ABSOLUTE' && !aimTarget
+                        ? { x: lsX * this.getEffectiveThrust(), y: lsY * this.getEffectiveThrust() }
+                        : this.getDirectionalThrust(lsX, lsY);
                     fx += force.x;
                     fy += force.y;
                     this.isThrusting = true;
                 }
 
-                this.handleGamepadPowerUpIntents(gp, !worldRules?.usesRooms);
+                if (!worldRules?.usesRooms) this.handleGamepadPowerUpIntents(gp);
 
             }
             
@@ -1123,13 +1125,15 @@ export class Player {
                 }
 
                 if (Math.abs(lsX) > deadzone || Math.abs(lsY) > deadzone) {
-                    const force = this.getDirectionalThrust(lsX, lsY);
+                    const force = movementAxisMode === 'ABSOLUTE' && !aimTarget
+                        ? { x: lsX * this.getEffectiveThrust(), y: lsY * this.getEffectiveThrust() }
+                        : this.getDirectionalThrust(lsX, lsY);
                     fx += force.x;
                     fy += force.y;
                     this.isThrusting = true;
                 }
 
-                this.handleGamepadPowerUpIntents(gp);
+                if (!worldRules?.usesRooms) this.handleGamepadPowerUpIntents(gp);
 
             }
             // NO KEYBOARD FALLBACK FOR P2

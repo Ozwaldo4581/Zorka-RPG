@@ -104,3 +104,19 @@ test('Absolute movement follows current lock validity without changing existing 
     assert.equal(player.vx, lockedVelocity.x);
     assert.ok(player.vy < lockedVelocity.y);
 });
+
+test('left stick uses the selected movement axes and stays aim-relative while locked', () => {
+    const pad = { axes: [0, -0.75, 1, 0], buttons: [] };
+    for (const [mode, locked, expected] of [
+        [MOVEMENT_AXIS_MODE.ABSOLUTE, false, [0, -120]],
+        [MOVEMENT_AXIS_MODE.RELATIVE, false, [120, 0]],
+        [MOVEMENT_AXIS_MODE.ABSOLUTE, true, [120, 0]]
+    ]) {
+        const player = new Player(0, 0);
+        player.controlMode = 'GAMEPAD';
+        if (locked) player.beginAimLock({ x: 100, y: 0, radius: 10 });
+        player.update(0.1, { gamepads: [pad], movementAxisMode: mode, isAimTargetValid: () => true });
+        assert.ok(Math.abs(player.vx - expected[0]) < 1e-10);
+        assert.ok(Math.abs(player.vy - expected[1]) < 1e-10);
+    }
+});

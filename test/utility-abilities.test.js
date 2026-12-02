@@ -39,7 +39,7 @@ test('Emergency Break uses acceleration over time and stops without reversing', 
 test('Scrap Magnet attracts nearby Scrap in all directions while Game dispatches primary fire', () => {
     const player = new Player(0, 0);
     player.scrapMagnetActive = true;
-    const range = player.radius * 2 * 10;
+    const range = player.radius * 2 * 13;
     assert.equal(player.getScrapMagnetRange(), range);
     const insideAhead = new SpaceDebris(range - 1, 0);
     const insideBeside = new SpaceDebris(0, -(range - 1));
@@ -114,7 +114,7 @@ test('Scrap Magnet caps fast debris at the maximum frame step and still allows n
     const player = new Player(0, 0);
     player.scrapMagnetActive = true;
     const debris = new SpaceDebris(300, 0);
-    Object.assign(debris, { vx: 0, vy: 800 });
+    Object.assign(debris, { vx: -1500, vy: 1600 });
     const distantDebris = new SpaceDebris(player.getScrapMagnetRange() + 100, 0);
     Object.assign(distantDebris, { vx: 800, vy: 0 });
     const game = {
@@ -126,7 +126,7 @@ test('Scrap Magnet caps fast debris at the maximum frame step and still allows n
     const speed = () => Math.hypot(debris.vx, debris.vy);
 
     assert.equal(Game.prototype.applyScrapMagnet.call(game, player, dt), 1);
-    assert.ok(speed() <= 500 && speed() > 499.999999);
+    assert.ok(speed() <= 2000 && speed() > 1999.999999);
     assert.ok(debris.vx < 0 && debris.vy > 0);
     assert.deepEqual([distantDebris.vx, distantDebris.vy], [800, 0]);
     const distantX = distantDebris.x;
@@ -138,12 +138,12 @@ test('Scrap Magnet caps fast debris at the maximum frame step and still allows n
     assert.equal(Game.prototype.applyScrapMagnet.call(game, player, dt), 0);
     debris.update(dt, worldRules);
     assert.deepEqual([debris.vx, debris.vy], velocity);
-    assert.ok(speed() <= 500);
+    assert.ok(speed() <= 2000);
 
     player.scrapMagnetActive = true;
     for (let frame = 0; frame < 30 && !debris.isDestroyed; frame++) {
         Game.prototype.applyScrapMagnet.call(game, player, dt);
-        assert.ok(speed() <= 500);
+        assert.ok(speed() <= 2000);
         debris.update(dt, worldRules);
         Game.prototype.checkCollisions.call(game);
     }
@@ -154,7 +154,7 @@ test('Scrap Magnet caps fast debris at the maximum frame step and still allows n
 
 test('Scrap Magnet held intent releases immediately and render vibration never changes world position', () => {
     const player = new Player(12, 34);
-    const game = { keys: { Tab: true }, isShopMenuOpen: false, isPauseMenuOpen: false,
+    const game = { isInGameplayState: () => true, keys: { Tab: true }, isShopMenuOpen: false, isPauseMenuOpen: false,
         isValidAimLockTarget: () => false };
     Game.prototype.updateHeldUtilityIntents.call(game, player);
     assert.equal(player.scrapMagnetActive, true);
@@ -173,7 +173,7 @@ test('Beam Hook preserves radial distance, follows target translation, and relea
     const player = own(new Player(100, 0), 'Beam Hook');
     const target = new Player(0, 0, 2);
     player.lockedAimTarget = target;
-    const game = { gameState: GAME_MODE.SOLO, players: [player, target], asteroids: [], hazards: [], projectiles: [] };
+    const game = { isInGameplayState: () => true, gameState: GAME_MODE.SOLO, players: [player, target], asteroids: [], hazards: [], projectiles: [] };
     game.keys = { Digit2: true };
     Game.prototype.updateHeldUtilityIntents.call(game, player);
     assert.equal(player.beamHookTarget, null);
@@ -298,4 +298,98 @@ test('Tab is suppressed and held only during gameplay outside editable fields', 
     assert.equal(player.scrapMagnetActive, false);
     assert.equal(pressTab(undefined, true), true);
     assert.equal(game.keys.Tab, false);
+});
+
+const xboxPad = (...pressed) => ({
+    axes: [0, 0, 1, 0],
+    buttons: Array.from({ length: 17 }, (_, index) => ({ pressed: pressed.includes(index) }))
+});
+
+test('Xbox RB and Y hold Scrap Magnet and Beam Hook while RT can fire', () => {
+    const player = own(new Player(0, 0), 'Beam Hook');
+    const target = new Player(100, 0, 2);
+    player.roomId = target.roomId = 'combat';
+    player.beginAimLock(target);
+    player.spawnImmunityTimer = 0;
+    const game = Object.assign(Object.create(Game.prototype), {
+        gameState: GAME_MODE.EXPERIMENTAL, players: [player, target], projectiles: [],
+        audio: {}, getActiveCameras: () => []
+    });
+
+    game.updateHeldUtilityIntents(player, xboxPad(3, 5, 7));
+    assert.deepEqual([player.scrapMagnetActive, player.beamHookTarget], [true, target]);
+    game.handleFire(player.id);
+    assert.equal(game.projectiles.length, 1);
+    game.updateHeldUtilityIntents(player, xboxPad(3));
+    assert.deepEqual([player.scrapMagnetActive, player.beamHookTarget], [false, target]);
+    game.updateHeldUtilityIntents(player, null);
+    assert.deepEqual([player.scrapMagnetActive, player.beamHookTarget], [false, null]);
+});
+
+test('Xbox X, LB, and B use missile ammo and utility activation on press edges', () => {
+    const player = own(own(new Player(0, 0), 'Emergency Break'), 'Boost');
+    Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 3, missileAmmo: 3, vx: 100, roomId: 'combat' });
+    const game = Object.assign(Object.create(Game.prototype), {
+        gameState: GAME_MODE.EXPERIMENTAL, players: [player], projectiles: [],
+        audio: {}, getActiveCameras: () => []
+    });
+
+    game.updateGamepadUtilityIntents(player, xboxPad(2, 4));
+    assert.deepEqual([player.missileAmmo, player.emergencyBrakeActive], [2, true]);
+    assert.equal(game.projectiles[0].isMissile, true);
+    player.missileShotTimer = 0;
+    player.emergencyBrakeActive = false;
+    game.updateGamepadUtilityIntents(player, xboxPad(2, 4));
+    assert.deepEqual([player.missileAmmo, player.emergencyBrakeActive], [2, false]);
+    game.updateGamepadUtilityIntents(player, null);
+    game.updateGamepadUtilityIntents(player, xboxPad(2));
+    assert.equal(player.missileAmmo, 1);
+    game.updateGamepadUtilityIntents(player, xboxPad(1));
+    assert.ok(player.boostTimer > 0);
+    player.updateUtilityTimers(12);
+    game.updateGamepadUtilityIntents(player, xboxPad(1));
+    assert.equal(player.boostTimer, 0);
+    game.updateGamepadUtilityIntents(player, xboxPad());
+    game.updateGamepadUtilityIntents(player, xboxPad(1));
+    assert.ok(player.boostTimer > 0);
+});
+
+test('menus suppress controller utilities and consume one-shot edges until release', () => {
+    const player = own(own(new Player(0, 0), 'Emergency Break'), 'Boost');
+    Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 1, missileAmmo: 1 });
+    const game = Object.assign(Object.create(Game.prototype), {
+        gameState: GAME_MODE.EXPERIMENTAL, players: [player], projectiles: [],
+        audio: {}, getActiveCameras: () => []
+    });
+    const pad = xboxPad(0, 1, 2, 4, 5, 12, 13, 14, 15);
+    for (const menu of ['isPauseMenuOpen', 'isShopMenuOpen', 'activeModal', 'optionsOpenedFromPause']) {
+        game[menu] = true;
+        game.updateGamepadUtilityIntents(player, pad);
+        game.updateHeldUtilityIntents(player, pad);
+        assert.deepEqual([player.missileAmmo, player.boostTimer, player.emergencyBrakeActive, player.scrapMagnetActive],
+            [1, 0, false, false]);
+        game[menu] = false;
+        game.updateGamepadUtilityIntents(player, pad);
+        assert.deepEqual([player.missileAmmo, player.boostTimer, player.emergencyBrakeActive], [1, 0, false]);
+        game.updateGamepadUtilityIntents(player, xboxPad());
+    }
+});
+
+test('Xbox D-pad Up, Left, and Right dispatch the shared utility paths on press edges', t => {
+    const player = new Player(0, 0);
+    const game = Object.assign(Object.create(Game.prototype), { gameState: GAME_MODE.EXPERIMENTAL });
+    const activate = t.mock.method(Game.prototype, 'activateUtilityIntent', () => {});
+    const pad = xboxPad(0, 12, 13, 14, 15);
+    game.isShopMenuOpen = true;
+    game.updateGamepadUtilityIntents(player, pad);
+    game.isShopMenuOpen = false;
+    game.updateGamepadUtilityIntents(player, pad);
+    assert.equal(activate.mock.callCount(), 0);
+
+    game.updateGamepadUtilityIntents(player, xboxPad());
+    game.updateGamepadUtilityIntents(player, pad);
+    game.updateGamepadUtilityIntents(player, pad);
+    assert.deepEqual(activate.mock.calls.map(call => call.arguments), [
+        [player, 'Digit2'], [player, 'Digit3'], [player, 'Digit4']
+    ]);
 });

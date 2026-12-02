@@ -55,7 +55,7 @@ export const SPRAAK_ASSET_PATH = 'assets/spraak_wings_middle_256.png';
 export const RPG_DEBRIS_DROP_CHANCE = 0.33;
 export const RPG_DEBRIS_SCRAP_VALUE = 10;
 const SCRAP_MAGNET_MAX_DEBRIS_SPEED = 2000;
-export const SPACE_BAR_ROUND_PRICE = 1000;
+export const SPACE_BAR_ROUND_PRICE = 100;
 export const SHIP_MODIFICATION_PRICE = 500;
 export const SHIP_MODIFICATION_IDS = Object.freeze([
     'shield', 'shieldRecharge', 'hullProtection', 'hullRecovery', 'projectile',
@@ -183,9 +183,9 @@ const TARGET_TIE_PRIORITY = Object.freeze({
 const CONTROLLER_LOCK_ACQUIRE_THRESHOLD = 0.65;
 const CONTROLLER_LOCK_RELEASE_THRESHOLD = 0.25;
 const CONTROLLER_LOCK_MAX_DISTANCE = DESIGN_WIDTH;
-export const MOUSE_AIM_LOCK_PADDING = 18;
+// CSS defines an inch as 96 CSS pixels, regardless of physical monitor density.
+export const AIM_POINT_ASSIST_CSS_PIXELS = 192;
 export const CONTROLLER_AIM_LOCK_PADDING = 24;
-export const TOUCH_AIM_LOCK_PADDING = 42;
 export const TOUCH_JOYSTICK_RADIUS = 120;
 export const TOUCH_JOYSTICK_DEADZONE = 0.12;
 export const TOUCH_AIM_DRAG_THRESHOLD = 18;
@@ -1005,6 +1005,11 @@ export class Game {
             }
             if (e.button === 2 && !this.mouse.m2Held && e.target === this.canvas && this.isInGameplayState()
                 && !this.isPauseMenuOpen && this.players[0]?.controlMode === 'KEYBOARD') {
+                const point = this.getDesignPoint(e);
+                this.mouse.x = point.x;
+                this.mouse.y = point.y;
+                if (this.mouse.m2Released && !this.touch.persistentLock) this.players[0].clearAimLock();
+                this.mouse.m2Released = false;
                 this.mouse.m2Held = true;
                 this.mouse.m2Pressed = true;
             }
@@ -1676,7 +1681,8 @@ export class Game {
         const room = Game.prototype.getExperimentalRoom.call(this, player?.experimentalLastCombatRoomId || 'experimental-room-1');
         const encounter = Game.prototype.getExperimentalEncounterState.call(this, room?.id);
         if (!player || !room || !encounter) return null;
-        return { room, encounter, price: SPACE_BAR_ROUND_PRICE };
+        const round = encounter.npcLevel;
+        return { room, encounter, round, price: round * SPACE_BAR_ROUND_PRICE };
     }
 
     handleSpaceBarRoundIntent() {
@@ -1798,7 +1804,8 @@ export class Game {
 
     canAcceptGameplayInput() {
         return this.isInGameplayState() && !this.isPauseMenuOpen && !this.activeModal
-            && !this.optionsOpenedFromPause && !this.victoryFadeActive && !this.victoryScreenActive;
+            && !this.optionsOpenedFromPause && !this.isShopMenuOpen
+            && !this.victoryFadeActive && !this.victoryScreenActive;
     }
 
     handleTouchPointerDown(event) {
@@ -2590,6 +2597,10 @@ export class Game {
             || this.activeModal || this.optionsOpenedFromPause) return false;
         const player = Game.prototype.getHumanPlayer.call(this);
         if (!player || player.isDead || player.isNPC) return false;
+        return Game.prototype.activateUtilityIntent.call(this, player, code);
+    }
+
+    activateUtilityIntent(player, code) {
         if (code === 'Space') return player.activateBoost();
         if (code === 'KeyQ') return player.activateEmergencyBrake();
         if (code === 'Digit2') return player.activatePhaseShifter();
@@ -2610,12 +2621,37 @@ export class Game {
         return false;
     }
 
-    updateHeldUtilityIntents(player) {
-        if (!player || player.isDead || player.isNPC || this.isShopMenuOpen || this.isPauseMenuOpen) return;
-        player.scrapMagnetActive = player.ownsUtility('Scrap Magnet') && Boolean(this.keys.Tab);
-        const wantsHook = player.ownsUtility('Beam Hook') && Boolean(this.keys.Digit1);
+    updateGamepadUtilityIntents(player, gamepad) {
+        // Standard Xbox layout. Sample even while menus own the controller.
+        this.gamepadUtilityButtons ??= new WeakMap();
+        const previous = this.gamepadUtilityButtons.get(player);
+        this.gamepadUtilityButtons.set(player, gamepad?.buttons.map(button => button.pressed));
+        if (!gamepad || player.isDead || player.isEliminated
+            || !Game.prototype.canAcceptGameplayInput.call(this)) return;
+
+        const justPressed = index => gamepad.buttons[index]?.pressed && !previous?.[index];
+        if (justPressed(2)) Game.prototype.handleMissileFire.call(this, player.id); // X
+        if (justPressed(4)) Game.prototype.activateUtilityIntent.call(this, player, 'KeyQ'); // LB
+        if (justPressed(1)) Game.prototype.activateUtilityIntent.call(this, player, 'Space'); // B
+        if (justPressed(12)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit2'); // D-pad Up
+        if (justPressed(14)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit3'); // D-pad Left
+        if (justPressed(15)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit4'); // D-pad Right
+    }
+
+    updateHeldUtilityIntents(player, gamepad = null) {
+        if (!player || player.isNPC) return;
+        const gameplayAllowed = !player.isDead && !player.isEliminated
+            && Game.prototype.canAcceptGameplayInput.call(this);
+        player.scrapMagnetActive = gameplayAllowed && player.ownsUtility('Scrap Magnet')
+            && Boolean(this.keys?.Tab || gamepad?.buttons[5]?.pressed); // RB
+        const wantsHook = gameplayAllowed && player.ownsUtility('Beam Hook')
+            && Boolean(this.keys?.Digit1 || gamepad?.buttons[3]?.pressed); // Y
+        if (!wantsHook) {
+            player.beamHookTarget = null;
+            return;
+        }
         const target = player.resolveAimLock(candidate => Game.prototype.isValidAimLockTarget.call(this, player, candidate));
-        if (wantsHook && target) {
+        if (target) {
             if (player.beamHookTarget !== target) {
                 const delta = Game.prototype.isWrappedWorld.call(this)
                     ? nearestWrappedDisplacement(target.x, target.y, player.x, player.y)
@@ -3225,10 +3261,19 @@ export class Game {
 
     drawExperimentalMessages(ctx) {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL) return;
+        const round = Game.prototype.getSpaceBarRoundOffer.call(this)?.round;
         for (const area of (this.experimentalRooms || []).filter(candidate => candidate.displayText)) {
             ctx.save();
             this.camera.apply(ctx, (area.bounds.left + area.bounds.right) / 2, (area.bounds.top + area.bounds.bottom) / 2);
             ctx.textAlign = 'center';
+            if (area.interaction === 'SPACE_BAR' && round != null) {
+                ctx.save();
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = 'rgba(0, 255, 255, 0.13)';
+                ctx.font = 'bold 240px Orbitron';
+                ctx.fillText(String(round), 0, 8);
+                ctx.restore();
+            }
             ctx.fillStyle = '#00ffff';
             ctx.shadowColor = '#000';
             ctx.shadowBlur = 12;
@@ -3644,10 +3689,10 @@ export class Game {
         return false;
     }
 
-    findAimLockTargetAt(lockingPlayer, worldX, worldY, { padding = MOUSE_AIM_LOCK_PADDING, filter = null } = {}) {
+    findAimLockTargetAt(lockingPlayer, worldX, worldY, { camera = this.camera, filter = null } = {}) {
+        const padding = AIM_POINT_ASSIST_CSS_PIXELS / ((this.scale ?? 1) * (camera?.zoom ?? 1));
         let bestTarget = null;
         let bestIsBufferedOnly = true;
-        let bestEdgeDistance = Infinity;
         let bestDistanceSquared = Infinity;
         let bestTiePriority = Infinity;
         let bestIndex = Infinity;
@@ -3662,19 +3707,17 @@ export class Game {
             const distanceSquared = delta.x * delta.x + delta.y * delta.y;
             const acquisitionRadius = entity.radius + padding;
             if (distanceSquared > acquisitionRadius * acquisitionRadius) return;
+            if (!this.isValidAimLockTarget(lockingPlayer, entity)) return;
 
-            const distance = Math.sqrt(distanceSquared);
-            const isBufferedOnly = distance > entity.radius;
-            const edgeDistance = isBufferedOnly ? distance - entity.radius : 0;
-            const rank = [Number(isBufferedOnly), edgeDistance, distanceSquared, tiePriority, stableIndex];
-            const bestRank = [Number(bestIsBufferedOnly), bestEdgeDistance, bestDistanceSquared, bestTiePriority, bestIndex];
+            const isBufferedOnly = distanceSquared > entity.radius * entity.radius;
+            const rank = [Number(isBufferedOnly), distanceSquared, tiePriority, stableIndex];
+            const bestRank = [Number(bestIsBufferedOnly), bestDistanceSquared, bestTiePriority, bestIndex];
             const winsRanking = rank.some((value, index) =>
                 value < bestRank[index] && rank.slice(0, index).every((prior, priorIndex) => prior === bestRank[priorIndex])
             );
             if (winsRanking) {
                 bestTarget = entity;
                 bestIsBufferedOnly = isBufferedOnly;
-                bestEdgeDistance = edgeDistance;
                 bestDistanceSquared = distanceSquared;
                 bestTiePriority = tiePriority;
                 bestIndex = stableIndex;
@@ -3750,7 +3793,7 @@ export class Game {
             height: DESIGN_HEIGHT
         };
         const worldPoint = camera.screenToWorld(this.mouse.x, this.mouse.y, viewport);
-        const target = this.findAimLockTargetAt(player, worldPoint.x, worldPoint.y);
+        const target = this.findAimLockTargetAt(player, worldPoint.x, worldPoint.y, { camera });
         if (!target) return false;
         return player.beginAimLock(target);
     }
@@ -3766,7 +3809,7 @@ export class Game {
         const viewport = { x: 0, y: 0, width: this.gameState === 'PVP' ? DESIGN_WIDTH / 2 : DESIGN_WIDTH, height: DESIGN_HEIGHT };
         const worldPoint = camera.screenToWorld(aim.startX, aim.startY, viewport);
         const target = this.findAimLockTargetAt(player, worldPoint.x, worldPoint.y, {
-            padding: TOUCH_AIM_LOCK_PADDING,
+            camera,
             filter: entity => entity instanceof Player || entity instanceof Asteroid
         });
         if (!target) return false;
@@ -3811,6 +3854,14 @@ export class Game {
 
         this.updateGamepadVisibilityDetection();
         this.updateStartButton();
+        if (this.gameState === GAME_MODE.EXPERIMENTAL && !this.canAcceptGameplayInput()) {
+            const gamepads = this.getGamepads();
+            for (const player of this.players) {
+                if (player.isNPC) continue;
+                Game.prototype.updateGamepadUtilityIntents.call(this, player, this.getAssignedGamepad(player, gamepads));
+                Game.prototype.updateHeldUtilityIntents.call(this, player);
+            }
+        }
 
         if (this.gameState === 'SPLASH') {
             this.updateSplash(dt);
@@ -4134,7 +4185,6 @@ export class Game {
                 player.previousX = player.x;
                 player.previousY = player.y;
                 if (player.id <= 2 && !player.isNPC) {
-                    Game.prototype.updateHeldUtilityIntents.call(this, player);
                     const oldPrestigeLevel = player.prestigeLevel;
                     const inputCamera = player.id === 1 ? this.getPlayerOneCamera() : this.camera;
                     if (player.id === 1) this.updateTouchAimLock();
@@ -4144,6 +4194,11 @@ export class Game {
                     const assignedGamepad = this.getAssignedGamepad(player, gamepads);
                     if (player.controlMode === 'GAMEPAD') this.updateControllerAimLock(player, assignedGamepad);
                     else if (player.controllerAimLockLatched || !player.controllerAimLockArmed) player.resetControllerAimLock();
+                    const adventurePad = worldRules.usesRooms ? assignedGamepad : null;
+                    Game.prototype.updateHeldUtilityIntents.call(this, player, adventurePad);
+                    if (worldRules.usesRooms) {
+                        Game.prototype.updateGamepadUtilityIntents.call(this, player, adventurePad);
+                    }
                     const isAimTargetValid = target => this.isValidAimLockTarget(player, target);
                     const touchIntent = player.id === 1 ? this.getTouchIntent() : null;
                     player.update(dt, {
@@ -4221,9 +4276,9 @@ export class Game {
                         && !this.victoryFadeActive && !this.victoryScreenActive) this.handleFire(player.id);
 
                     // Gamepad Firing logic
-                    if (assignedGamepad) {
+                    if (assignedGamepad && Game.prototype.canAcceptGameplayInput.call(this)) {
                         const rt = assignedGamepad.buttons[7]; // R2 / RT
-                        if (!this.victoryFadeActive && !this.victoryScreenActive && rt && rt.pressed && player.shotTimer <= 0) {
+                        if (rt?.pressed && player.shotTimer <= 0) {
                             this.handleFire(player.id);
                         }
                     }

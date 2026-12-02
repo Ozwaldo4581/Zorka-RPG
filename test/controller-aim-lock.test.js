@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Game, MOUSE_AIM_LOCK_PADDING, WORLD_HEIGHT, WORLD_WIDTH } from '../game.js';
+import { Game, AIM_POINT_ASSIST_CSS_PIXELS, WORLD_HEIGHT, WORLD_WIDTH } from '../game.js';
+import { Camera } from '../camera.js';
 import { Player } from '../entities/player.js';
 
 const mouseInput = overrides => ({
@@ -182,7 +183,9 @@ test('ray corridor is wrap-aware and chooses first hit with stable tie behavior'
     assert.equal(Game.prototype.findControllerAimLockTarget.call(fakeGame, player, { x: 1, y: 0 }), offAxisNear);
 });
 
-const findMouseTarget = (candidates, x = 0, y = 0) => Game.prototype.findAimLockTargetAt.call({
+const findMouseTarget = (candidates, x = 0, y = 0, scale = 1, camera = new Camera()) => Game.prototype.findAimLockTargetAt.call({
+    scale, camera,
+    isValidAimLockTarget: (_player, target) => target.eligible !== false,
     getAimLockCandidates: () => candidates.map((entity, stableIndex) => ({
         entity,
         tiePriority: stableIndex,
@@ -195,19 +198,25 @@ test('mouse acquisition accepts exact and padded hits but rejects outside misses
     const originalRadius = target.radius;
 
     assert.equal(findMouseTarget([target], 105, 100), target);
-    assert.equal(findMouseTarget([target], 100 + target.radius + MOUSE_AIM_LOCK_PADDING - 1, 100), target);
-    assert.equal(findMouseTarget([target], 100 + target.radius + MOUSE_AIM_LOCK_PADDING + 1, 100), null);
+    for (const [scale, zoom] of [[1, 1], [0.5, 1], [0.5, 2], [1, 2]]) {
+        const camera = new Camera();
+        camera.zoom = zoom;
+        const edge = 100 + target.radius + AIM_POINT_ASSIST_CSS_PIXELS / (scale * zoom);
+        assert.equal(findMouseTarget([target], edge, 100, scale, camera), target);
+        assert.equal(findMouseTarget([target], edge + 0.1, 100, scale, camera), null);
+    }
     assert.equal(target.radius, originalRadius);
 });
 
-test('mouse acquisition prioritizes exact hits, then the closest padded edge', () => {
+test('mouse acquisition prioritizes exact hits, then the closest center', () => {
     const exact = { x: 8, y: 0, radius: 10 };
     const buffered = { x: 2, y: 0, radius: 1 };
     assert.equal(findMouseTarget([buffered, exact]), exact);
+    assert.equal(findMouseTarget([buffered, { ...exact, eligible: false }]), buffered);
 
-    const fartherEdge = { x: 20, y: 0, radius: 5 };
-    const closerEdge = { x: 18, y: 0, radius: 10 };
-    assert.equal(findMouseTarget([fartherEdge, closerEdge]), closerEdge);
+    const fartherCenter = { x: 20, y: 0, radius: 19 };
+    const closerCenter = { x: 18, y: 0, radius: 2 };
+    assert.equal(findMouseTarget([fartherCenter, closerCenter]), closerCenter);
 });
 
 test('mouse acquisition padding remains wrap-aware across both world seams', () => {

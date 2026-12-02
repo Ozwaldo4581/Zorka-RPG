@@ -4,7 +4,6 @@ import {
     DESIGN_WIDTH,
     Game,
     TOUCH_AIM_DRAG_THRESHOLD,
-    TOUCH_AIM_LOCK_PADDING,
     TOUCH_LOCK_HOLD_MS,
     isTouchMovementHalf,
     normalizeTouchJoystick
@@ -99,11 +98,12 @@ test('touch hold reuses camera conversion, padded ranking, and ship/asteroid fil
     const asteroid = new Asteroid(510, 500, 'small');
     const hazard = { x: 500, y: 500, radius: 100 };
     let options;
+    const camera = { screenToWorld: (x, y) => ({ x: x + 400, y: y + 400 }) };
     const game = {
         touch: Game.prototype.createTouchInputState(),
         players: [player],
         gameState: 'SOLO',
-        getPlayerOneCamera: () => ({ screenToWorld: (x, y) => ({ x: x + 400, y: y + 400 }) }),
+        getPlayerOneCamera: () => camera,
         findAimLockTargetAt(_player, x, y, suppliedOptions) {
             assert.deepEqual({ x, y }, { x: 500, y: 500 });
             options = suppliedOptions;
@@ -113,7 +113,7 @@ test('touch hold reuses camera conversion, padded ranking, and ship/asteroid fil
     Object.assign(game.touch.aim, { active: true, mode: 'UNDECIDED', startedAt: 10, startX: 100, startY: 100 });
     assert.equal(Game.prototype.updateTouchAimLock.call(game, 10 + TOUCH_LOCK_HOLD_MS - 1), false);
     assert.equal(Game.prototype.updateTouchAimLock.call(game, 10 + TOUCH_LOCK_HOLD_MS), true);
-    assert.equal(options.padding, TOUCH_AIM_LOCK_PADDING);
+    assert.equal(options.camera, camera);
     assert.equal(options.filter(player), true);
     assert.equal(options.filter(asteroid), true);
     assert.equal(options.filter(hazard), false);
