@@ -354,7 +354,7 @@ export class Game {
         this.victoryScreenActive = false;
         this.victoryContinueConfirmationActive = false;
         this.selectedCursorStyle = 0; // Default crosshair
-        this.movementAxisMode = MOVEMENT_AXIS_MODE.RELATIVE;
+        this.movementAxisMode = MOVEMENT_AXIS_MODE.ABSOLUTE;
         this.optionsOpenedFromPause = false;
 
         this.generateStars();
