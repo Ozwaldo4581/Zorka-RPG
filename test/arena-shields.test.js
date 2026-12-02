@@ -85,6 +85,8 @@ test('medium asteroid contact routes five damage through shields then HP only on
     player.spawnImmunityTimer = 0;
     player.configureShields(3, 6);
     const asteroid = new Asteroid(100, 100, 'medium');
+    asteroid.vx = 0;
+    asteroid.vy = 0;
     asteroid.update(0.5);
     const game = collisionGame({ player, asteroids: [asteroid] });
 
@@ -102,6 +104,8 @@ test('medium asteroid damage can be fully shielded or blocked by spawn immunity'
     shielded.configureShields(10, 6);
     shielded.hpRechargeTimer = 9;
     const asteroid = new Asteroid(100, 100, 'medium');
+    asteroid.vx = 0;
+    asteroid.vy = 0;
     asteroid.update(0.5);
     runCollisions(collisionGame({ player: shielded, asteroids: [asteroid] }));
     assert.deepEqual([shielded.shieldCharges, shielded.currentHP, shielded.hpRechargeTimer], [5, 10, 9]);
@@ -109,6 +113,8 @@ test('medium asteroid damage can be fully shielded or blocked by spawn immunity'
     const immune = new Player(100, 100);
     immune.configureShields(5, 6);
     const other = new Asteroid(100, 100, 'medium');
+    other.vx = 0;
+    other.vy = 0;
     other.update(0.5);
     runCollisions(collisionGame({ player: immune, asteroids: [other] }));
     assert.deepEqual([immune.shieldCharges, immune.currentHP, immune.isDead], [5, 10, false]);

@@ -58,3 +58,7 @@ These are physical locations in the current world, not a nine-sector campaign or
 ## Changes to the design
 
 The developer decides new gameplay goals, major world expansion, progression redesign and presentation changes. A coding task may implement an approved design change; it should update relevant technical contracts and tests, not silently revise these pillars. If a current mechanic appears inconsistent with this philosophy, investigate its history and present the concrete decision rather than rewriting it automatically.
+
+## Private Adventure co-op playtest
+
+Up to four allied pilots share one Adventure encounter. They start with fresh session-only progression and one level-one ordinary enemy. The four Sector 0 services remain available, including The Space Bar's paid encounter escalation. Enemy tuning and reward values follow Adventure. Weapon attacks cannot hurt allied pilots. Kill credit goes to the credited pilot and each pickup can be collected once. A pilot who dies loses their own Scrap and receives their own respawn and recovery Specter while the shared fight continues.

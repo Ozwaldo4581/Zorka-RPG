@@ -956,6 +956,7 @@ export class Player {
         allowTransformations = true,
         worldRules = null,
         touchIntent = null,
+        pilotIntent = null,
         movementAxisMode = 'RELATIVE'
     } = {}) {
         this.updateDamagePulses(dt);
@@ -1018,6 +1019,21 @@ export class Player {
                 dt, others, asteroids, (f) => { fx = f.x; fy = f.y; }, hazards,
                 worldRules, isNPCTargetCandidate
             );
+        } else if (pilotIntent) {
+            const target = this.resolveAimLock(isAimTargetValid);
+            const heading = target && pilotIntent.controller
+                ? Math.atan2(target.y - this.y, target.x - this.x) : pilotIntent.aim;
+            if (Number.isFinite(heading)) this.rotation = heading + Math.PI / 2;
+            const x = pilotIntent.strafe || 0;
+            const y = pilotIntent.forward || 0;
+            if (x || y) {
+                this.emergencyBrakeActive = false;
+                const force = pilotIntent.touch
+                    ? this.getDirectionalThrust(x, y) : this.getMovementThrust(x, y, pilotIntent.axes);
+                fx = force.x;
+                fy = force.y;
+                this.isThrusting = true;
+            }
         } else if (this.id === 1) {
             // Player 1: Controller OR Keyboard
             if (gp) {

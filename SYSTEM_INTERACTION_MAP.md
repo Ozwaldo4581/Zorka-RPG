@@ -60,3 +60,9 @@ Game coordinates `Player.getPersistentProgressionSnapshot()` plus encounter and 
 | Audio and damage feedback | `combat-music.test.js`, `player-health.test.js`, `progression-feedback.test.js` |
 
 Test filenames may retain historical terminology. Inspect actual assertions and history; a file name is not an active mode contract. Run broader tests when changing shared seams and exercise the relevant Adventure browser path in development and production when input, UI or assets change.
+
+## Private co-op authority
+
+Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative collision, rewards, room and respawn state → complete tick-numbered snapshot → browser tactical view and personal HUD.
+
+A resume credential follows its original pilot through a 30-second seat reservation. Expired seats free capacity and remove their ship and camera. In-flight shots retain the original owner object and award XP to it when eligible. Expired pilot progression becomes inaccessible after their final surviving references are gone. Existing recovery Specters retain ordinary pickup eligibility and expire on simulation time. With no connected pilot the host clears the step accumulator. Wall-clock seat expiry continues.
