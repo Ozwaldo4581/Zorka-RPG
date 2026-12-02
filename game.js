@@ -3774,15 +3774,15 @@ export class Game {
         const button = gamepad.buttons?.[6];
         const hasAnalogValue = Number.isFinite(button?.value) && (button.value > 0 || !button.pressed);
         const value = hasAnalogValue ? button.value : (button?.pressed ? 1 : 0);
-        const shouldAcquire = player.updateControllerAimLockTrigger(
+        const isSearching = player.updateControllerAimLockTrigger(
             value,
             CONTROLLER_LOCK_ACQUIRE_THRESHOLD,
             CONTROLLER_LOCK_RELEASE_THRESHOLD
         );
-        if (!shouldAcquire) return;
+        if (!isSearching) return;
         const direction = player.getControllerAimDirection(gamepad, CONTROLLER_AIM_DEADZONE);
         const target = this.findControllerAimLockTarget(player, direction);
-        if (target) player.beginAimLock(target);
+        if (target) player.acquireControllerAimLock(target);
     }
 
     beginPlayerOneAimLock(player, camera) {
@@ -4193,7 +4193,7 @@ export class Game {
                     }
                     const assignedGamepad = this.getAssignedGamepad(player, gamepads);
                     if (player.controlMode === 'GAMEPAD') this.updateControllerAimLock(player, assignedGamepad);
-                    else if (player.controllerAimLockLatched || !player.controllerAimLockArmed) player.resetControllerAimLock();
+                    else if (player.controllerAimLockPhase !== 'ARMED') player.resetControllerAimLock();
                     const adventurePad = worldRules.usesRooms ? assignedGamepad : null;
                     Game.prototype.updateHeldUtilityIntents.call(this, player, adventurePad);
                     if (worldRules.usesRooms) {
