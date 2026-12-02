@@ -23,7 +23,7 @@ export class HUD {
             // Local PVP: Two meters, centered between boxes and center line
             // P1: Between Leaderboard (340) and Center (960) -> 650
             // P2: Between Center (960) and Minimap (1580) -> 1270
-            this.drawPowerUpMeter(ctx, players[0], 650, 980, 3);
+            this.drawPowerUpMeter(ctx, players[0], 650, 980, 3, minimapContext?.mouseFiringPlayer);
             this.drawPowerUpMeter(ctx, players[1], 1270, 980, 3);
             this.drawXPBar(ctx, players[0], 650, 980, 3);
             this.drawXPBar(ctx, players[1], 1270, 980, 3);
@@ -31,7 +31,7 @@ export class HUD {
             this.drawSpeedMeter(ctx, players[1], 1270, 980, 3);
         } else {
             // Solo: selected weapon, Utilities, and Missile share one bottom row.
-            this.drawPowerUpMeter(ctx, players[0], 1920 / 2, 980, 6);
+            this.drawPowerUpMeter(ctx, players[0], 1920 / 2, 980, 6, minimapContext?.mouseFiringPlayer);
             this.drawXPBar(ctx, players[0], 1920 / 2, 980, 6);
             this.drawSpeedMeter(ctx, players[0], 1920 / 2, 980, 6);
         }
@@ -380,16 +380,12 @@ export class HUD {
         });
     }
 
-    drawPowerUpMeter(ctx, player, centerX, startY, maxCols = 5) {
+    drawPowerUpMeter(ctx, player, centerX, startY, maxCols = 5, mouseFiringPlayer = null) {
         if (!player || player.isEventHorizon) return; // Hide power-up meter for Event Horizon
 
         const boxes = this.getBottomHudBoxes(player, centerX, startY);
         boxes.filter(box => box.type === 'primary').forEach(box => {
             const { weaponId: name, x, y, width: slotWidth, height: slotHeight } = box;
-
-            const primaryAmmo = player.getPrimaryAmmoState?.();
-            const ammoState = name === player.equippedPrimaryGun ? primaryAmmo : null;
-            if (ammoState) this.drawAmmoMeter(ctx, ammoState, x + slotWidth / 2, y - 12, slotWidth - 14);
 
             const isCurrent = player.equippedPrimaryGun === name;
             const isSelectable = true;
@@ -409,6 +405,13 @@ export class HUD {
                 ctx.shadowColor = player.color;
                 ctx.strokeRect(x, y, slotWidth, slotHeight);
                 ctx.shadowBlur = 0;
+            }
+
+            if (isCurrent && player === mouseFiringPlayer) {
+                ctx.font = 'bold 13px Orbitron, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillStyle = '#fff';
+                ctx.fillText('M1', x + slotWidth / 2, y - 8);
             }
 
             // Text
@@ -476,6 +479,20 @@ export class HUD {
             ctx.fillStyle = status.cooldownRemaining > 0 && !status.active ? '#777' : '#fff';
             ctx.fillText(metadata.label, box.x + box.width / 2, box.y + 22);
         });
+    }
+
+    drawPrimaryAmmo(ctx, ammoState, x, y, now = performance.now()) {
+        const reloading = ammoState.reloadRemaining > 0;
+        ctx.save();
+        ctx.font = 'bold 24px Orbitron, sans-serif';
+        ctx.fillStyle = '#f2f2f2';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = '#000';
+        ctx.shadowBlur = 4;
+        if (reloading) ctx.globalAlpha *= 0.7 + 0.3 * Math.cos(now * 0.01);
+        ctx.fillText(reloading ? 'R' : `${ammoState.ammo}/${ammoState.capacity}`, x, y);
+        ctx.restore();
     }
 
     // Geometry only: ammunition truth and timers remain Player-owned.
