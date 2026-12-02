@@ -5494,6 +5494,7 @@ export class Game {
             for (let a of Game.prototype.getExperimentalCandidates.call(this, player, 'asteroids', this.asteroids)) {
                 if (!a || a.isDestroyed) continue;
                 if (!Game.prototype.areExperimentalEntitiesCoLocated.call(this, player, a)) continue;
+                if (!player.isNPC && a.isInPlayerContactGrace?.()) continue;
                 const contacts = this.asteroidPlayerContacts.get(a) || new Set();
                 if (!checkCollision(player, a)) {
                     contacts.delete(player);
@@ -5507,11 +5508,20 @@ export class Game {
                         // Preserve the physical impact outcome while exempting only Player damage.
                         this.hitTarget(a);
                     } else if (a.size === 'large') {
-                        if (player.clearShieldCharges() > 0) player.markShieldLoss();
+                        if (player.clearShieldCharges() > 0) {
+                            player.markShieldLoss();
+                        } else if (!player.isNPC) {
+                            const damage = Math.max(10, Math.ceil(player.currentHP / 2));
+                            Game.prototype.resolvePlayerDamage.call(this, player, damage, a);
+                        }
                         a.hits = a.maxHits - 1;
                         this.hitTarget(a);
                     } else if (a.size === 'medium') {
                         Game.prototype.resolvePlayerDamage.call(this, player, 5, a);
+                        if (!player.isNPC) {
+                            a.hits = a.maxHits - 1;
+                            this.hitTarget(a);
+                        }
                     } else {
                         this.playerDeath(player, a);
                     }
@@ -5534,7 +5544,12 @@ export class Game {
                         if (debrisIndex !== -1) this.hazards.splice(debrisIndex, 1);
                         continue;
                     }
-                    this.playerDeath(player, h);
+                    if (!player.isNPC && h.isSatellite) {
+                        Game.prototype.resolvePlayerDamage.call(this, player, 5, h);
+                        this.hitTarget(h);
+                    } else {
+                        this.playerDeath(player, h);
+                    }
                     break;
                 }
             }

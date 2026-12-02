@@ -20,6 +20,7 @@ export class Asteroid {
         } else if (size === 'medium') {
             this.radius = 45;
             this.maxHits = 2;
+            this.age = 0;
         } else {
             this.radius = 20;
             this.maxHits = 1;
@@ -37,6 +38,9 @@ export class Asteroid {
     }
 
     update(dt, worldRules = null) {
+        if (this.size === 'medium') {
+            this.age += dt;
+        }
         if (this.size === 'large' && this.orbit) {
             this.orbit.phase += this.orbit.angularSpeed * dt;
             this.x = this.orbit.centerX + Math.cos(this.orbit.phase) * this.orbit.radiusX;
@@ -45,6 +49,10 @@ export class Asteroid {
             updateNewtonian(this, dt, undefined, worldRules);
         }
         this.rotation += this.rotSpeed * dt;
+    }
+
+    isInPlayerContactGrace() {
+        return this.size === 'medium' && this.age < 0.5;
     }
 
     draw(ctx, assets, camera) {

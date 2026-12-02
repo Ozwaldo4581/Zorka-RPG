@@ -60,15 +60,6 @@ test('large asteroid contact clears shields, preserves HP timing, and forces one
     assert.equal(asteroid.isDestroyed, true);
 });
 
-test('large asteroid contact cannot kill an unshielded player', () => {
-    const player = new Player(100, 100);
-    player.spawnImmunityTimer = 0;
-    const asteroid = new Asteroid(100, 100, 'large');
-    runCollisions(collisionGame({ player, asteroids: [asteroid] }));
-    assert.deepEqual([player.shieldCharges, player.currentHP, player.isDead], [0, 10, false]);
-    assert.equal(asteroid.isDestroyed, true);
-});
-
 test('large collision reuses asteroid destruction for Medium children without rewards', t => {
     t.mock.method(globalThis, 'setTimeout', () => 0);
     const player = new Player(100, 100);
@@ -94,11 +85,12 @@ test('medium asteroid contact routes five damage through shields then HP only on
     player.spawnImmunityTimer = 0;
     player.configureShields(3, 6);
     const asteroid = new Asteroid(100, 100, 'medium');
+    asteroid.update(0.5);
     const game = collisionGame({ player, asteroids: [asteroid] });
 
     runCollisions(game);
     assert.deepEqual([player.shieldCharges, player.currentHP, player.hpRechargeTimer, player.isDead], [0, 8, 20, false]);
-    assert.equal(asteroid.isDestroyed, false);
+    assert.equal(asteroid.isDestroyed, true);
 
     runCollisions(game);
     assert.deepEqual([player.shieldCharges, player.currentHP], [0, 8]);
@@ -109,13 +101,18 @@ test('medium asteroid damage can be fully shielded or blocked by spawn immunity'
     shielded.spawnImmunityTimer = 0;
     shielded.configureShields(10, 6);
     shielded.hpRechargeTimer = 9;
-    runCollisions(collisionGame({ player: shielded, asteroids: [new Asteroid(100, 100, 'medium')] }));
+    const asteroid = new Asteroid(100, 100, 'medium');
+    asteroid.update(0.5);
+    runCollisions(collisionGame({ player: shielded, asteroids: [asteroid] }));
     assert.deepEqual([shielded.shieldCharges, shielded.currentHP, shielded.hpRechargeTimer], [5, 10, 9]);
 
     const immune = new Player(100, 100);
     immune.configureShields(5, 6);
-    runCollisions(collisionGame({ player: immune, asteroids: [new Asteroid(100, 100, 'medium')] }));
+    const other = new Asteroid(100, 100, 'medium');
+    other.update(0.5);
+    runCollisions(collisionGame({ player: immune, asteroids: [other] }));
     assert.deepEqual([immune.shieldCharges, immune.currentHP, immune.isDead], [5, 10, false]);
+    assert.equal(other.isDestroyed, false);
 });
 
 test('small asteroid projectile collision still removes the projectile and hits the asteroid', () => {

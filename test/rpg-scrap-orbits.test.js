@@ -51,6 +51,98 @@ function withRandom(values, callback) {
     try { return callback(); } finally { Math.random = original; }
 }
 
+function shipContactGame(player, { asteroids = [], hazards = [], projectiles = [] }) {
+    player.spawnImmunityTimer = 0;
+    player.configureShields(0, 6);
+    const game = Object.assign(destructionGame(), {
+        audio: {}, players: [player], asteroids, hazards, projectiles,
+        hitTarget: Game.prototype.hitTarget,
+        clearAimLocksForTarget: Game.prototype.clearAimLocksForTarget,
+        removeProjectile: Game.prototype.removeProjectile,
+        compactRemovedProjectiles: Game.prototype.compactRemovedProjectiles
+    });
+    const indexes = game.experimentalAreaIndexes.get(room.id);
+    for (const type of ['players', 'asteroids', 'hazards', 'projectiles']) {
+        for (const entity of game[type]) {
+            entity.roomId = room.id;
+            indexes[type].add(entity);
+        }
+    }
+    return game;
+}
+
+test('continuous player overlap destroys a Medium and deals five damage as soon as grace expires', () => {
+    const player = new Player(100, 100, 1);
+    const medium = new Asteroid(100, 100, 'medium');
+    medium.vx = medium.vy = 0;
+    const game = shipContactGame(player, { asteroids: [medium] });
+    const hp = player.currentHP;
+    for (const dt of [0, 0.499]) {
+        medium.update(dt);
+        Game.prototype.checkCollisions.call(game);
+        assert.equal(player.currentHP, hp);
+        assert.equal(medium.hits, 0);
+        assert.deepEqual(game.asteroids, [medium]);
+        assert.equal(game.asteroidPlayerContacts.has(medium), false);
+    }
+
+    medium.update(0.001);
+    withRandom([0.99], () => Game.prototype.checkCollisions.call(game));
+    assert.equal(player.currentHP, hp - 5);
+    assert.equal(medium.isDestroyed, true);
+    assert.deepEqual(game.asteroids.map(asteroid => asteroid.size), ['small', 'small', 'small']);
+    Game.prototype.checkCollisions.call(game);
+    assert.equal(player.currentHP, hp - 5, 'Small fragments do not damage the ship');
+});
+
+test('player projectiles can damage a Medium during player contact grace', () => {
+    const player = new Player(100, 100, 1);
+    const medium = new Asteroid(100, 100, 'medium');
+    const projectile = { x: 100, y: 100, radius: 2, owner: player, aoeRadius: 0 };
+    const game = shipContactGame(player, { asteroids: [medium], projectiles: [projectile] });
+    const hp = player.currentHP;
+
+    Game.prototype.checkCollisions.call(game);
+
+    assert.equal(projectile.isRemoved, true);
+    assert.equal(medium.hits, 1);
+    assert.equal(medium.isDestroyed, false);
+    assert.equal(player.currentHP, hp);
+});
+
+test('NPC Medium contact deals five damage during player grace and leaves the asteroid intact', () => {
+    const npc = new Player(100, 100, 2);
+    npc.isNPC = true;
+    const medium = new Asteroid(100, 100, 'medium');
+    const game = shipContactGame(npc, { asteroids: [medium] });
+    const hp = npc.currentHP;
+
+    Game.prototype.checkCollisions.call(game);
+    Game.prototype.checkCollisions.call(game);
+
+    assert.equal(npc.currentHP, hp - 5);
+    assert.equal(medium.hits, 0);
+    assert.deepEqual(game.asteroids, [medium]);
+});
+
+test('player Satellite contact deals five damage and runs normal destruction and cleanup', () => {
+    const player = new Player(100, 100, 1);
+    const satellite = new Satellite(100, 100);
+    const game = shipContactGame(player, { hazards: [satellite] });
+    const hp = player.currentHP;
+    let explosions = 0;
+    game.createExplosion = () => { explosions++; };
+
+    withRandom([0.99], () => Game.prototype.checkCollisions.call(game));
+    Game.prototype.checkCollisions.call(game);
+
+    assert.equal(player.currentHP, hp - 5);
+    assert.equal(satellite.isDestroyed, true);
+    assert.equal(game.hazards.length, 0);
+    assert.equal(game.experimentalAreaIndexes.get(room.id).hazards.has(satellite), false);
+    assert.equal(explosions, 1);
+});
+
 test('Player owns session Scrap and collectible debris is 80% sized', () => {
     const player = new Player(0, 0);
     assert.equal(player.scrap, 0);
