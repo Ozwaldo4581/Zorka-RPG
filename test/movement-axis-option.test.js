@@ -105,18 +105,42 @@ test('Absolute movement follows current lock validity without changing existing 
     assert.ok(player.vy < lockedVelocity.y);
 });
 
-test('left stick uses the selected movement axes and stays aim-relative while locked', () => {
-    const pad = { axes: [0, -0.75, 1, 0], buttons: [] };
-    for (const [mode, locked, expected] of [
-        [MOVEMENT_AXIS_MODE.ABSOLUTE, false, [0, -120]],
-        [MOVEMENT_AXIS_MODE.RELATIVE, false, [120, 0]],
-        [MOVEMENT_AXIS_MODE.ABSOLUTE, true, [120, 0]]
-    ]) {
-        const player = new Player(0, 0);
-        player.controlMode = 'GAMEPAD';
-        if (locked) player.beginAimLock({ x: 100, y: 0, radius: 10 });
-        player.update(0.1, { gamepads: [pad], movementAxisMode: mode, isAimTargetValid: () => true });
-        assert.ok(Math.abs(player.vx - expected[0]) < 1e-10);
-        assert.ok(Math.abs(player.vy - expected[1]) < 1e-10);
+test('left stick acceleration uses world axes through every lock transition in both Options modes', () => {
+    const pad = { axes: [0.25, -0.75, 1, 0], buttons: [] };
+    const dt = 0.01;
+    for (const mode of Object.values(MOVEMENT_AXIS_MODE)) {
+        for (const id of [1, 2]) {
+            const player = new Player(100, 100, id);
+            player.controlMode = 'GAMEPAD';
+            const thrust = player.getEffectiveThrust();
+            const target = { x: 100, y: 200, radius: 10 };
+            const update = (rotation, locked, targetIsValid = true) => {
+                const { vx, vy } = player;
+                player.update(dt, {
+                    gamepads: [pad],
+                    movementAxisMode: mode,
+                    worldRules: { wrap: false },
+                    isAimTargetValid: () => targetIsValid
+                });
+                assert.ok(Math.abs((player.vx - vx) / dt - 0.25 * thrust) < 1e-10);
+                assert.ok(Math.abs((player.vy - vy) / dt + 0.75 * thrust) < 1e-10);
+                assert.ok(Math.abs(player.rotation - rotation) < 1e-10);
+                assert.equal(player.aimLockActive, locked);
+            };
+
+            update(Math.PI / 2, false);
+            player.updateControllerAimLockTrigger(1, 0.65, 0.25);
+            player.beginAimLock(target);
+            target.x = player.x;
+            update(Math.PI, true);
+            target.x = player.x - 100;
+            target.y = player.y;
+            update(3 * Math.PI / 2, true);
+            player.updateControllerAimLockTrigger(0, 0.65, 0.25);
+            update(Math.PI / 2, false);
+            player.updateControllerAimLockTrigger(1, 0.65, 0.25);
+            player.beginAimLock(target);
+            update(Math.PI / 2, false, false);
+        }
     }
 });

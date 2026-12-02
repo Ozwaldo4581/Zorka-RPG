@@ -2627,15 +2627,17 @@ export class Game {
         const previous = this.gamepadUtilityButtons.get(player);
         this.gamepadUtilityButtons.set(player, gamepad?.buttons.map(button => button.pressed));
         if (!gamepad || player.isDead || player.isEliminated
-            || !Game.prototype.canAcceptGameplayInput.call(this)) return;
+            || !Game.prototype.canAcceptGameplayInput.call(this)) return false;
 
         const justPressed = index => gamepad.buttons[index]?.pressed && !previous?.[index];
-        if (justPressed(2)) Game.prototype.handleMissileFire.call(this, player.id); // X
+        // Check readiness before Player.update advances cooldown, reload, and immunity.
+        const missileIntent = justPressed(2) && player.canFireMissile(); // X
         if (justPressed(4)) Game.prototype.activateUtilityIntent.call(this, player, 'KeyQ'); // LB
         if (justPressed(1)) Game.prototype.activateUtilityIntent.call(this, player, 'Space'); // B
         if (justPressed(12)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit2'); // D-pad Up
         if (justPressed(14)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit3'); // D-pad Left
         if (justPressed(15)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit4'); // D-pad Right
+        return missileIntent;
     }
 
     updateHeldUtilityIntents(player, gamepad = null) {
@@ -4196,9 +4198,8 @@ export class Game {
                     else if (player.controllerAimLockPhase !== 'ARMED') player.resetControllerAimLock();
                     const adventurePad = worldRules.usesRooms ? assignedGamepad : null;
                     Game.prototype.updateHeldUtilityIntents.call(this, player, adventurePad);
-                    if (worldRules.usesRooms) {
-                        Game.prototype.updateGamepadUtilityIntents.call(this, player, adventurePad);
-                    }
+                    const missileIntent = worldRules.usesRooms
+                        && Game.prototype.updateGamepadUtilityIntents.call(this, player, adventurePad);
                     const isAimTargetValid = target => this.isValidAimLockTarget(player, target);
                     const touchIntent = player.id === 1 ? this.getTouchIntent() : null;
                     player.update(dt, {
@@ -4277,6 +4278,7 @@ export class Game {
 
                     // Gamepad Firing logic
                     if (assignedGamepad && Game.prototype.canAcceptGameplayInput.call(this)) {
+                        if (missileIntent) Game.prototype.handleMissileFire.call(this, player.id);
                         const rt = assignedGamepad.buttons[7]; // R2 / RT
                         if (rt?.pressed && player.shotTimer <= 0) {
                             this.handleFire(player.id);
