@@ -53,7 +53,7 @@ Player and stateless physics implement Newtonian flight. Keyboard movement uses 
 
 ### Damage and rewards
 
-Game resolves spawn immunity, shields, HP and confirmed death through the authoritative damage seam. Keep damage, reward and removal ordering intact; no UI-driven damage or duplicate rewards. Player owns its HP and shield state, including applicable upgrades and recovery. Do not use old Arcade base health/shield assumptions as the RPG starting values: the Player module defines the base HP and human starting bonus separately.
+Game resolves spawn immunity, shields, HP and confirmed death through the authoritative damage seam. In Adventure, lasers resolve ship contacts in flight order. A hit that consumes any shield charge stops the laser, including a hit that consumes the final charge. The resolver still applies the hit’s damage budget to shields first, then hull. A hull-only hit lets the laser continue, and each laser records the ships it has already damaged. Contacts that deal zero damage leave the laser active and can be retried. Keep damage, reward and removal ordering intact; no UI-driven damage or duplicate rewards. Player owns its HP and shield state, including applicable upgrades and recovery. Do not use old Arcade base health/shield assumptions as the RPG starting values: the Player module defines the base HP and human starting bonus separately.
 
 ## 5. Scrap, progression, shops and utilities
 

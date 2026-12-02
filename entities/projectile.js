@@ -18,6 +18,7 @@ export class Projectile {
         this.rotation = Math.atan2(vy, vx) + Math.PI / 2;
         this.canWrap = true;
         this.isLaser = false;
+        this.laserHullHits = null;
         this.isBallistic = false;
         this.isGhost = false;
         this.isMissile = false;

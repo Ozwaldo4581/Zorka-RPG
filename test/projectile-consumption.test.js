@@ -9,6 +9,7 @@ import {
     getProjectileCombatCategory,
     resolveProjectileConsumption
 } from '../game.js';
+import { Player } from '../entities/player.js';
 import { Projectile } from '../entities/projectile.js';
 
 const projectile = (kind, owner = null, x = 100, roomId = undefined) => {
@@ -62,6 +63,104 @@ function collisionGame(projectiles, gameState = GAME_MODE.SOLO) {
     };
     return { game, explosions };
 }
+
+function adventureLaserCollision() {
+    const roomId = 'experimental-room-1';
+    const owner = new Player(0, 100);
+    owner.roomId = roomId;
+    const laser = projectile(CATEGORY.LASER, owner, 50, roomId);
+    laser.damage = 2;
+    const { game } = collisionGame([laser], GAME_MODE.EXPERIMENTAL);
+
+    const ship = (x, shieldCharges = 0) => {
+        const player = new Player(x, 100, game.players.length + 2);
+        player.roomId = roomId;
+        player.spawnImmunityTimer = 0;
+        player.configureShields(shieldCharges, 6);
+        game.players.push(player);
+        return player;
+    };
+    const advance = x => {
+        laser.previousX = laser.x;
+        laser.previousY = laser.y;
+        laser.x = x;
+        Game.prototype.checkCollisions.call(game);
+    };
+    return { game, laser, ship, advance };
+}
+
+test('Adventure shields absorb lasers, including hits that deplete the last charge', () => {
+    for (const [shields, remainingShields, hullDamage] of [[3, 1, 0], [1, 0, 1]]) {
+        const { game, laser, ship, advance } = adventureLaserCollision();
+        const target = ship(100, shields);
+
+        advance(100);
+
+        assert.equal(target.shieldCharges, remainingShields);
+        assert.equal(target.currentHP, target.maxHP - hullDamage);
+        assert.equal(laser.isRemoved, true);
+        assert.deepEqual(game.projectiles, []);
+    }
+});
+
+test('Adventure lasers pierce two hulls and damage each ship only once', () => {
+    const { game, laser, ship, advance } = adventureLaserCollision();
+    const first = ship(100);
+    const second = ship(220);
+
+    advance(100);
+    assert.equal(first.currentHP, first.maxHP - 2);
+    assert.equal(second.currentHP, second.maxHP);
+    advance(103);
+    advance(106);
+    assert.equal(first.currentHP, first.maxHP - 2);
+
+    advance(220);
+    assert.equal(first.currentHP, first.maxHP - 2);
+    assert.equal(second.currentHP, second.maxHP - 2);
+    assert.deepEqual(game.projectiles, [laser]);
+});
+
+test('Adventure lasers resolve a same-frame hull, shield, and rear ship in flight order', () => {
+    const { game, ship, advance } = adventureLaserCollision();
+    const rear = ship(300);
+    const shielded = ship(200, 1);
+    const front = ship(100);
+
+    advance(350);
+
+    assert.equal(front.currentHP, front.maxHP - 2);
+    assert.equal(shielded.shieldCharges, 0);
+    assert.equal(rear.currentHP, rear.maxHP);
+    assert.deepEqual(game.projectiles, []);
+});
+
+test('Adventure lasers resolve overlapping contacts at the start of a step in flight order', () => {
+    const { game, ship, advance } = adventureLaserCollision();
+    const rear = ship(65);
+    const shielded = ship(45, 3);
+
+    advance(60);
+
+    assert.equal(shielded.shieldCharges, 1);
+    assert.equal(rear.currentHP, rear.maxHP);
+    assert.deepEqual(game.projectiles, []);
+});
+
+test('Adventure laser contact during spawn immunity can damage the same ship once immunity clears', () => {
+    const { game, laser, ship, advance } = adventureLaserCollision();
+    const target = ship(100);
+    target.spawnImmunityTimer = 1;
+
+    advance(100);
+    assert.equal(target.currentHP, target.maxHP);
+    assert.deepEqual(game.projectiles, [laser]);
+
+    target.spawnImmunityTimer = 0;
+    advance(103);
+    assert.equal(target.currentHP, target.maxHP - 2);
+    assert.deepEqual(game.projectiles, [laser]);
+});
 
 test('projectile candidate iteration reuses a supplied pass-scoped spatial index', () => {
     const shots = [
