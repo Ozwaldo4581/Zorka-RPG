@@ -54,6 +54,7 @@ export const MISSILE_DAMAGE = 3;
 export const SPRAAK_ASSET_PATH = 'assets/spraak_wings_middle_256.png';
 export const RPG_DEBRIS_DROP_CHANCE = 0.33;
 export const RPG_DEBRIS_SCRAP_VALUE = 10;
+const SCRAP_MAGNET_MAX_DEBRIS_SPEED = 500;
 export const SPACE_BAR_ROUND_PRICE = 1000;
 export const SHIP_MODIFICATION_PRICE = 500;
 export const SHIP_MODIFICATION_IDS = Object.freeze([
@@ -2684,6 +2685,13 @@ export class Game {
                     debris.vx = steeredX / steeredSpeed * speed;
                     debris.vy = steeredY / steeredSpeed * speed;
                 }
+            }
+            const finalSpeed = Math.hypot(debris.vx, debris.vy);
+            if (finalSpeed > SCRAP_MAGNET_MAX_DEBRIS_SPEED) {
+                // Leave room for rounding when scaling both velocity components.
+                const scale = (SCRAP_MAGNET_MAX_DEBRIS_SPEED / finalSpeed) * (1 - Number.EPSILON);
+                debris.vx *= scale;
+                debris.vy *= scale;
             }
             affected++;
         }

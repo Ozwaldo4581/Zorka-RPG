@@ -110,6 +110,48 @@ test('Scrap Magnet redirects tangential Scrap toward normal pickup and stops on 
     assert.equal('scrapMagnetTarget' in debris, false);
 });
 
+test('Scrap Magnet caps fast debris at the maximum frame step and still allows normal pickup', () => {
+    const player = new Player(0, 0);
+    player.scrapMagnetActive = true;
+    const debris = new SpaceDebris(300, 0);
+    Object.assign(debris, { vx: 0, vy: 800 });
+    const distantDebris = new SpaceDebris(player.getScrapMagnetRange() + 100, 0);
+    Object.assign(distantDebris, { vx: 800, vy: 0 });
+    const game = {
+        gameState: GAME_MODE.EXPERIMENTAL, players: [player],
+        hazards: [debris, distantDebris], asteroids: [], projectiles: []
+    };
+    const dt = 0.1;
+    const worldRules = { wrap: false };
+    const speed = () => Math.hypot(debris.vx, debris.vy);
+
+    assert.equal(Game.prototype.applyScrapMagnet.call(game, player, dt), 1);
+    assert.ok(speed() <= 500 && speed() > 499.999999);
+    assert.ok(debris.vx < 0 && debris.vy > 0);
+    assert.deepEqual([distantDebris.vx, distantDebris.vy], [800, 0]);
+    const distantX = distantDebris.x;
+    distantDebris.update(dt, worldRules);
+    assert.equal(distantDebris.x, distantX + 80);
+
+    player.scrapMagnetActive = false;
+    const velocity = [debris.vx, debris.vy];
+    assert.equal(Game.prototype.applyScrapMagnet.call(game, player, dt), 0);
+    debris.update(dt, worldRules);
+    assert.deepEqual([debris.vx, debris.vy], velocity);
+    assert.ok(speed() <= 500);
+
+    player.scrapMagnetActive = true;
+    for (let frame = 0; frame < 30 && !debris.isDestroyed; frame++) {
+        Game.prototype.applyScrapMagnet.call(game, player, dt);
+        assert.ok(speed() <= 500);
+        debris.update(dt, worldRules);
+        Game.prototype.checkCollisions.call(game);
+    }
+    assert.ok(Math.hypot(debris.x - player.x, debris.y - player.y) < player.radius + debris.radius);
+    assert.equal(player.scrap, 10);
+    assert.deepEqual(game.hazards, [distantDebris]);
+});
+
 test('Scrap Magnet held intent releases immediately and render vibration never changes world position', () => {
     const player = new Player(12, 34);
     const game = { keys: { Tab: true }, isShopMenuOpen: false, isPauseMenuOpen: false,
