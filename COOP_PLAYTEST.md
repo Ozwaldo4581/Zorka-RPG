@@ -2,7 +2,48 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
-Run the same revision on the host and both browsers with protocol v6. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+Run the same revision on the host and browsers with protocol v7. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+
+## Slice 6 milestone verification
+
+The [acceptance checklist](OPEN_WORLD_ACCEPTANCE.md) records the release evidence. Production Chromium tested the full world route in both directions in solo and co-op, with seeded doorway approaches followed by live flight through every hallway. The host and test clients used loopback. The transport probes queued ordered game messages and ACKs in both directions with one-way delays of 10 ± 3 ms, 45 ± 12 ms and 110 ± 30 ms. Those represent nominal round trips of 20, 90 and 220 ms. The simulation left TCP and WebSocket heartbeats on loopback and injected delay and jitter into gameplay messages. Actual internet-tunnel behavior remains open.
+
+In a separate real-clock run, the full BBG formation returned **300.019 seconds** after confirmed defeat. The host spent 300.016 seconds without a connection, the reserved seat expired, and a fresh pilot received seven defenders on entering Sector 9.
+
+### Smaller lobbies and default density
+
+Application payloads exclude WebSocket and network framing. Rates use elapsed wall time. These probes ran on the shared verification machine while other work was in progress.
+
+| Pilots | Density and nominal RTT | Duration | Typical frame by recipient | Peak frame by recipient | Snapshots/sec per pilot | Mean downlink per pilot |
+| --- | --- | ---: | --- | --- | --- | --- |
+| 1 | Maximum, 20 ms | 60 s | 47.0 KiB | 64.5 KiB | 12.2 | 595 KiB/s |
+| 2 | Maximum, 90 ms | 75 s | 46.8 / 46.2 KiB | 69.9 / 65.3 KiB | 6.9 / 7.1 | 344 / 334 KiB/s |
+| 4 | Default, 20 ms | 75 s | 49.1–54.3 KiB | 63.9 KiB | 30.0 | 1,259–1,508 KiB/s |
+
+The one- and two-pilot probes fought at maximum density in Sector 8 and split into Sectors 7 and 8 in the second probe. The default-density run started split between Sectors 8 and 9, then converged in Sector 8. All three runs stayed connected. Their simulation-step p95 was 54.4, 87.3 and 9.6 ms respectively. The dense CPU profile before the Spraak correction put collision and Spraak roaming among the largest costs. A separate accelerated sample measured 57.6 ms p95 for simulation and 2.0 ms p95 per packed recipient frame. CPU contention and maximum-density world simulation both matter when comparing these rates with an independent host.
+
+### Sustained four-pilot runs
+
+The protocol-7 transport ran for **15m 01s** at maximum gameplay density. One pilot started, the second joined at 12 seconds, and seats three and four joined at 24 seconds. One planned disconnect resumed the same pilot. The run covered same-sector and split-sector combat, four normal entrance crossings, a shared Blue shortcut approach with different access, shopping alongside Sector 8 activity, three ordinary replacement cycles, personal respawn, and the BBG fight and restored roster. It confirmed seven BBG defenders again by 356.3 seconds after the run began. That checkpoint missed its one-second timing tolerance. The separate empty-host run above measured the five-minute boundary directly.
+
+The final active-sector Spraak correction then ran for **4m 00s** with four connected pilots at maximum density. Pilots started together in Sector 8, split between Sectors 8 and 9, then regrouped in Sector 8. Three losses in inactive Sector 4 were replaced once each. A per-sector invariant sampled the actual ordinary roster and found no target excess. The debug total in the earlier run counted recovery Specters through their shared NPC teardown flag and cannot establish the ordinary population ceiling.
+
+Values within a cell are for pilots 1–4. Each table uses wall-clock durations, adjusted for initial joins and the planned reconnect. Payloads are uncompressed WebSocket message bytes after any in-protocol packing.
+
+| Run and nominal RTT | Phase duration | Median frame KiB | Peak frame KiB | Snapshots/sec | Mean downlink KiB/s |
+| --- | ---: | --- | --- | --- | --- |
+| 15-minute transport run, 20 ms | 300 s | 58.0 / 59.3 / 45.5 / 43.6 | 101.5 / 101.5 / 101.6 / 84.3 | 5.73 / 4.77 / 3.81 / 4.37 | 347.1 / 309.2 / 209.1 / 211.5 |
+| 15-minute transport run, 90 ms | 300 s | 93.3 / 93.2 / 43.9 / 86.0 | 102.2 / 102.2 / 102.7 / 102.4 | 1.22 / 1.22 / 2.23 / 1.46 | 112.1 / 112.4 / 100.2 / 109.2 |
+| 15-minute transport run, 220 ms | 301 s | 40.2 / 43.9 / 36.3 / 37.3 | 104.0 / 108.7 / 63.9 / 98.8 | 3.35 / 3.29 / 4.10 / 4.08 | 170.6 / 174.3 / 142.7 / 152.7 |
+| Final correction, 20 ms | 60 s | 52.8 / 52.8 / 52.8 / 52.8 | 61.2 / 61.2 / 61.2 / 61.2 | 22.26 / 22.26 / 22.26 / 22.26 | 1148.1 / 1148.2 / 1148.3 / 1148.4 |
+| Final correction, 90 ms | 96 s | 60.9 / 61.4 / 25.8 / 25.7 | 74.4 / 75.6 / 55.7 / 55.7 | 7.47 / 7.45 / 7.93 / 7.91 | 443.2 / 453.2 / 207.3 / 206.2 |
+| Final correction, 220 ms | 85 s | 73.3 / 73.3 / 73.3 / 73.1 | 85.0 / 84.7 / 85.6 / 85.2 | 5.86 / 5.83 / 5.81 / 5.87 | 424.3 / 422.6 / 420.2 / 424.3 |
+
+Both runs had zero rejected frames and zero unexpected disconnects. Sampled socket send queues stayed at zero bytes. The probe checked that recipient areas and projectile owner references stayed resolvable as pilots moved. Clients received ship removals and updated rosters after transitions. Visible removals include both confirmed deaths and ships that left a recipient's relevant areas.
+
+The 15-minute phases delivered about 7,053–8,643 fewer frames per pilot than an uninterrupted 30 Hz schedule. The final repeat missed about 464, 2,111–2,157 and 2,039–2,044 opportunities per pilot across the three phases. These are estimates based on elapsed time. They include simulation stalls, the in-flight window and the consequences of latency, which were not counted separately. Mean application uplink after the simulation correction was about 4.0, 1.4 and 1.8 KiB/s per pilot across the three phases.
+
+On the shared two-CPU verification environment, the host-plus-probe process averaged 81–99% of one core in the long run and 66–80% in the final repeat. Sampled RSS peaked at 244 and 261 MiB. The long run's simulation-step p95 was 72.5 / 195.9 / 138.1 ms. The final repeat measured 36.1 / 59.2 / 46.7 ms. The load changed across phases, so the figures describe those scenarios. Maximum-density pacing remains below the target on this host. The observed peak across both runs was 108.7 KiB, under the unchanged 128 KiB cap.
 
 ## Sector 9 BBG playtest
 
@@ -97,9 +138,9 @@ Verify that `index.html` and `assets/` are at the archive root, then use an auth
 
 ## Reconnect and session timing
 
-Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. When everyone disconnects, the host pauses flight, AI, and physics. Seat reservations and ordinary NPC respawn deadlines keep running. Respawns keep advancing when the connected pilots are dead.
+Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. When everyone disconnects, the host pauses flight, AI, and physics. Seat reservations, ordinary NPC respawns, and the BBG cooldown keep running. Respawns keep advancing when the connected pilots are dead.
 
-## Baseline and release checks
+## Historical private co-op baseline
 
 Initial checkout was clean on branch `work` at `c5ac2c8a9c0bd7dd482f458bb626049c17df689a`. The four focused Adventure suites passed 34 tests. The full baseline passed 258 tests and Vite produced the production build.
 

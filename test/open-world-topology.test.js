@@ -268,24 +268,33 @@ test('world and minimap use the receiving pilot’s colored entrance barriers', 
     }
 });
 
-test('Phase Shifter still passes ordinary walls but a locked shortcut remains solid at high speed', () => {
+test('Phase Shifter passes ordinary walls while all three locked shortcuts stay solid at high speed', () => {
     const game = makeGame();
     const sector1 = game.getExperimentalRoom(roomId(1));
-    const hallway = game.experimentalRooms.find(area => area.shortcut?.destinationRoomId === roomId(4));
-    const blue = game.experimentalDoors.find(door => door.shortcutId === hallway.shortcut.id && door.shortcutRole === 'LOCKED_SOURCE');
     const pilot = new Player(0, 0);
     pilot.phaseShifterTimer = 5;
-    for (const y of [blue.openingCenter, (blue.openingMin + hallway.bounds.top) / 2]) {
-        setCrossing(pilot, blue, sector1, hallway, 1000);
-        pilot.previousY = pilot.y = y;
-        assert.equal(game.resolveExperimentalSlide(pilot), true);
-        assert.ok(pilot.x > blue.boundaryCoordinate);
-        assert.equal(game.resolveExperimentalPlayerRoomMembership(pilot), sector1.id);
+    for (const hallway of game.experimentalRooms.filter(area => area.shortcut)) {
+        const door = game.experimentalDoors.find(door => door.shortcutId === hallway.shortcut.id
+            && door.shortcutRole === 'LOCKED_SOURCE');
+        const horizontal = door.orientation === 'HORIZONTAL';
+        const along = horizontal ? 'x' : 'y';
+        const previousAlong = horizontal ? 'previousX' : 'previousY';
+        const across = horizontal ? 'y' : 'x';
+        const previousAcross = horizontal ? 'previousY' : 'previousX';
+        const hallwayEdge = horizontal ? hallway.bounds.left : hallway.bounds.top;
+        for (const position of [door.openingCenter, (door.openingMin + hallwayEdge) / 2]) {
+            setCrossing(pilot, door, sector1, hallway, 1000);
+            pilot[previousAlong] = pilot[along] = position;
+            assert.equal(game.resolveExperimentalSlide(pilot), true, door.id);
+            assert.equal(Math.sign(pilot[across] - door.boundaryCoordinate),
+                Math.sign(pilot[previousAcross] - door.boundaryCoordinate), door.id);
+            assert.equal(game.resolveExperimentalPlayerRoomMembership(pilot), sector1.id);
+        }
+        setCrossing(pilot, door, sector1, hallway, 1000);
+        pilot[previousAlong] = pilot[along] = hallwayEdge - 200;
+        assert.equal(game.resolveExperimentalSlide(pilot), false);
+        assert.equal(game.getExperimentalPilotAreaIds(pilot).has(hallway.id), false);
     }
-    setCrossing(pilot, blue, sector1, hallway, 1000);
-    pilot.previousY = pilot.y = hallway.bounds.top - 200;
-    assert.equal(game.resolveExperimentalSlide(pilot), false);
-    assert.equal(game.getExperimentalPilotAreaIds(pilot).has(hallway.id), false);
 });
 
 test('Adventure saves confirmed access per slot and restores it after personal respawn and reload', () => {

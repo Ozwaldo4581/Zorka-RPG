@@ -4400,7 +4400,8 @@ export class Game {
         this.checkCollisions({
             projectiles: simulationProjectiles,
             asteroids: simulationAsteroids,
-            hazards: simulationHazards
+            hazards: simulationHazards,
+            areaIds: activeExperimentalAreaIds
         });
 
         if (worldRules.usesRooms) {
@@ -5609,11 +5610,13 @@ export class Game {
         // Spraak contact is an asymmetric Game-owned combat outcome. World bodies
         // intentionally never enter this ship-only pass.
         this.spraakShipContacts ??= new WeakMap();
+        const activeAreaIds = simulationEntities?.areaIds;
         for (const spraak of this.players.filter(player => player?.entityType === SPRAAK_ENTITY_TYPE
-            && !player.isDead && !player.isEliminated)) {
+            && !player.isDead && !player.isEliminated && (!activeAreaIds || activeAreaIds.has(player.roomId)))) {
             const contacts = this.spraakShipContacts.get(spraak) || new Set();
             this.spraakShipContacts.set(spraak, contacts);
-            for (const ship of this.players) {
+            const roomShips = this.experimentalAreaIndexes?.get(spraak.roomId)?.players || this.players;
+            for (const ship of roomShips) {
                 if (!ship || ship === spraak || ship.entityType === SPRAAK_ENTITY_TYPE
                     || ship.isDead || ship.isEliminated || ship.roomId !== spraak.roomId) continue;
                 if (!checkCollision(spraak, ship)) {

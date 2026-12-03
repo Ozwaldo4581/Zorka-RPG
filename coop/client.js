@@ -1,6 +1,7 @@
 import { createCoopShipMotion } from './ship-motion.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT } from '../world_config.js';
 import { startAdventureView, applyAdventureView, playAdventureEvent } from './presentation.js';
+import { unpackAdventureSnapshot } from './snapshot-codec.js';
 import { DEFAULT_GAMEPLAY_ZOOM } from '../camera.js';
 import { VERSION } from './protocol.js';
 
@@ -186,7 +187,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 lastStatus = 'The host ended this session.';
             }
             if (message.world && message.tick > tick) {
-                frame = message.world;
+                frame = message.compact ? unpackAdventureSnapshot(message.world) : message.world;
                 tick = message.tick;
                 const previousShips = game.players;
                 const previousProjectiles = game.projectiles;

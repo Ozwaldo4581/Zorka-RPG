@@ -30,7 +30,7 @@ Adventure spans nine sectors connected by physical hallways. The normal route is
 
 Sector 1 provides the starter asteroid fields and level-one Spraaks. Sectors 2–8 increase ordinary ship population and level by sector. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby. Regional Spraaks also use sector level.
 
-Sector 9 contains the original BBG artwork, cover, and seven fixed level-20 defenders. All pilots share the same formation. Each defeated defender pays the normal RPG combat rewards. The last defender starts a five-minute cooldown, then the entire formation returns. Players can keep exploring and fighting while the cooldown runs.
+Sector 9 contains the original BBG artwork, cover, and seven fixed level-20 defenders. All pilots share the same formation. Each defeated defender pays the normal RPG combat rewards. The last defender starts a five-minute cooldown, then the entire formation returns at its original anchors. If a ship overlaps an anchor when restoration is due, the formation returns once the anchor clears. Players can keep exploring and fighting while the cooldown runs.
 
 ## Current Adventure loop
 

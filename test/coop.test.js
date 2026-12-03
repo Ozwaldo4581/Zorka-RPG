@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { Player } from '../entities/player.js';
@@ -10,6 +10,7 @@ import { applyAdventureView, playAdventureEvent, startAdventureView } from '../c
 import { createCoopShipMotion } from '../coop/ship-motion.js';
 import { createCoopTransport } from '../coop/transport.js';
 import { validInput, VERSION } from '../coop/protocol.js';
+import { unpackAdventureSnapshot } from '../coop/snapshot-codec.js';
 import { ADVENTURE_SHOP, EXPERIMENTAL_SHORTCUT_ID } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
@@ -115,6 +116,99 @@ test('maximum density co-op snapshots fit a populated shared sector without send
     assert.equal(frame.projectiles.length, 100);
     assert.ok(frame.players.filter(player => player.isNPC).every(player => !Object.hasOwn(player, 'weaponPurchaseTiers')));
     assert.ok(Buffer.byteLength(JSON.stringify({ type: 'snapshot', tick: 1, world: frame })) < 128 * 1024);
+});
+
+test('dense combat sends a lossless compact snapshot within the unchanged wire limit', async t => {
+    t.mock.method(Math, 'random', () => 0.25);
+    const simulation = createCoopSimulation();
+    const { game } = simulation;
+    const sector8 = 'experimental-room-8';
+    game.asteroidDensityLevel = 5;
+    for (let id = 1; id <= 4; id++) {
+        simulation.admit(id);
+        placeInArea(game, game.players.find(player => player.id === -id), sector8, 18400, 2700);
+    }
+    const owner = game.getHumanPlayer();
+    const target = game.getExperimentalAreaEntities(sector8, 'players').find(player => player.isNPC);
+    owner.lockedAimTarget = target;
+    for (let index = 0; index < 150; index++) {
+        game.addProjectile(Object.assign(new Projectile(18000 + index * 8, 2700, 1, 0), {
+            owner, roomId: sector8, isMissile: index === 0
+        }));
+    }
+    // Fragmentation, debris and shots coexist late in a max-density fight.
+    game.spawnDebrisBurst(18000, 2700, sector8, 280);
+    game.createFloatingText('+10 Scrap', owner.x, owner.y, owner.color, sector8);
+    const expected = JSON.parse(JSON.stringify(simulation.snapshot(1)));
+    assert.ok(Buffer.byteLength(JSON.stringify(expected)) > 128 * 1024);
+
+    const origin = 'http://localhost:5173';
+    const host = createCoopTransport({
+        port: 0, origins: new Set([origin]),
+        simulation: { admit() {}, expire() {}, step() {}, snapshot: simulation.snapshot }
+    });
+    t.after(() => host.close());
+    await once(host.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${host.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const first = once(socket, 'message');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: host.roomCode, claim: host.hostClaim }));
+    const [packet] = await first;
+    const frame = JSON.parse(packet);
+    assert.equal(frame.type, 'admitted');
+    assert.equal(frame.compact, true);
+    assert.ok(packet.length < 128 * 1024);
+    const decoded = unpackAdventureSnapshot(frame.world);
+    assert.deepEqual(decoded, expected);
+
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    const pilot = applyAdventureView(view, decoded);
+    assert.equal(pilot.lockedAimTarget.name, target.name);
+    assert.equal(view.projectiles[0].owner, pilot);
+    assert.equal(view.projectiles[0].isMissile, true);
+    assert.equal(view.vfx.at(-1).text, '+10 Scrap');
+});
+
+test('only unacknowledged relevant combat events repeat on the wire', { timeout: 5000 }, async t => {
+    const simulation = createCoopSimulation();
+    const origin = 'http://localhost:5173';
+    const room = createCoopTransport({
+        port: 0, origins: new Set([origin]), simulation: { ...simulation, step() {} }
+    });
+    t.after(() => room.close());
+    await once(room.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${room.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const messages = on(socket, 'message', { signal: t.signal });
+    t.after(() => messages.return());
+    const next = async () => JSON.parse((await messages.next()).value[0]);
+    const ack = frame => socket.send(JSON.stringify({ type: 'ack', tick: frame.tick }));
+    const push = name => simulation.game.onCoopPresentationEvent({
+        type: 'spatial', name, roomId: 'experimental-room-1', x: 100, y: 100
+    });
+    push('historical');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: room.roomCode, claim: room.hostClaim }));
+    const admission = await next();
+    assert.equal(admission.type, 'admitted');
+    assert.deepEqual(admission.world.events, []);
+    ack(admission);
+    let frame;
+    do {
+        frame = await next();
+        ack(frame);
+    } while (frame.world.events.length);
+    push('first');
+    do { frame = await next(); } while (!frame.world.events.some(event => event.name === 'first'));
+    assert.deepEqual(frame.world.events.map(event => event.name), ['first']);
+    const repeated = await next();
+    assert.deepEqual(repeated.world.events.map(event => event.name), ['first']);
+    ack(repeated);
+    push('next');
+    do { frame = await next(); } while (frame.world.events.some(event => event.name === 'first')
+        || !frame.world.events.some(event => event.name === 'next'));
+    assert.deepEqual(frame.world.events.map(event => event.name), ['next']);
+    assert.equal(frame.world.eventCursor, admission.world.eventCursor + 2);
 });
 
 function addCombatTarget(game) {
@@ -266,7 +360,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
     assert.deepEqual(movement[0], movement[1]);
 });
 
-test('host claim, four seats, resume takeover, late snapshot and shutdown', async t => {
+test('host claim, four seats, resume takeover, late snapshot and shutdown', { timeout: 5000 }, async t => {
     const origin = 'http://localhost:5173';
     const session = createCoopTransport({
         port: 0, origins: new Set([origin]), simulation: createCoopSimulation()
@@ -274,8 +368,9 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     t.after(() => session.close());
     await once(session.server, 'listening');
     const endpoint = `ws://127.0.0.1:${session.server.address().port}`;
-    async function join(overrides = {}) {
+    async function join(overrides = {}, observe = null) {
         const socket = new WebSocket(endpoint, { origin });
+        if (observe) socket.on('message', observe);
         await once(socket, 'open');
         const response = once(socket, 'message');
         socket.send(JSON.stringify({ type: 'join', version: VERSION, code: session.roomCode, ...overrides }));
@@ -289,18 +384,32 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     assert.equal(candidates.filter(({ result }) => result.reason === 'room-full').length, 1);
     assert.equal((await join({ version: VERSION + 1 })).result.reason, 'incompatible-build');
     const hostClosed = once(host.socket, 'close');
-    const resumed = await join({ resume: host.result.resume });
+    const slow = [];
+    const windowFilled = Promise.withResolvers();
+    const resumed = await join({ resume: host.result.resume }, packet => {
+        const message = JSON.parse(packet);
+        if (message.type === 'snapshot') {
+            slow.push(message.tick);
+            if (slow.length === 3) windowFilled.resolve();
+        }
+    });
     assert.equal(resumed.result.id, host.result.id);
     assert.equal(resumed.result.world.pilot, host.result.world.pilot);
     assert.equal(resumed.result.world.players.filter(player => player.pilot).length, 4);
     await hostClosed;
-    const slow = [];
-    resumed.socket.on('message', packet => {
-        const message = JSON.parse(packet);
-        if (message.type === 'snapshot') slow.push(message.tick);
-    });
     const fast = await join({ resume: candidates.find(({ result }) => result.type === 'admitted').result.resume });
-    await new Promise(resolve => setTimeout(resolve, 225));
+    await windowFilled.promise;
+    const lastUnacknowledgedTick = slow.at(-1);
+    const fastFrames = on(fast.socket, 'message', { signal: t.signal });
+    fast.socket.send(JSON.stringify({ type: 'ack', tick: fast.result.tick }));
+    // The fast pilot proves that the host continues sending new world states
+    // while the slow pilot's window is full.
+    for await (const [packet] of fastFrames) {
+        const message = JSON.parse(packet);
+        assert.equal(message.type, 'snapshot');
+        fast.socket.send(JSON.stringify({ type: 'ack', tick: message.tick }));
+        if (message.tick >= lastUnacknowledgedTick + 6) break;
+    }
     assert.equal(slow.length, 3, 'admission counts toward the four-frame window');
 
     // Acknowledge the newest received frame. The skipped world states should
@@ -311,9 +420,6 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     assert.equal(latest.type, 'snapshot');
     assert.ok(latest.tick > slow[2] + 2);
 
-    const fastRecovered = once(fast.socket, 'message');
-    fast.socket.send(JSON.stringify({ type: 'ack', tick: fast.result.tick }));
-    assert.ok(JSON.parse((await fastRecovered)[0]).tick >= latest.tick);
     const ended = once(resumed.socket, 'close');
     await session.close();
     assert.equal((await ended)[0], 1001);
@@ -594,6 +700,25 @@ test('large co-op snapshots stop at the byte cap and resume with fresh state', a
     const next = once(socket, 'message');
     socket.send(JSON.stringify({ type: 'ack', tick: received[1].tick }));
     assert.ok(JSON.parse((await next)[0]).world.step > latestStep);
+});
+
+test('an oversized frame still fails the 128 KiB limit when packing cannot reduce it', async t => {
+    const origin = 'http://localhost:5173';
+    const world = { payload: 'x'.repeat(128 * 1024) };
+    const room = createCoopTransport({
+        port: 0, origins: new Set([origin]), simulation: {
+            admit() {}, expire() {}, step() {}, snapshot: () => world
+        }
+    });
+    t.after(() => room.close());
+    await once(room.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${room.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const response = once(socket, 'message');
+    const closed = once(socket, 'close');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: room.roomCode, claim: room.hostClaim }));
+    assert.deepEqual(JSON.parse((await response)[0]), { type: 'rejected', reason: 'snapshot-too-large' });
+    assert.equal((await closed)[0], 1008);
 });
 
 test('projectile draw poses blend by snapshot ID and skip new or detonated shots', () => {

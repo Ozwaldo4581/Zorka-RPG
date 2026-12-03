@@ -66,7 +66,7 @@ export function createCoopSimulation({ now } = {}) {
             activePilots.delete(id);
             game.coopCameras.delete(pilot);
         },
-        snapshot(id) {
+        snapshot(id, afterEvent = 0) {
             const pilot = activePilots.get(id);
             const areaIds = game.getExperimentalPilotAreaIds(pilot);
             return {
@@ -74,8 +74,8 @@ export function createCoopSimulation({ now } = {}) {
                 unlockedShortcutIds: [...(pilot?.unlockedShortcutIds || [])],
                 shopAvailable: game.canUseAdventureShop(pilot),
                 ...describeAdventureView(game, areaIds, entityId),
-                events: events.filter(event => areaIds.has(event.roomId)
-                    || event.pilot === pilot?.id || (event.combat && event.attacker === pilot?.id)),
+                events: events.filter(event => event.sequence > afterEvent && (areaIds.has(event.roomId)
+                    || event.pilot === pilot?.id || (event.combat && event.attacker === pilot?.id))),
                 eventCursor: eventSequence
             };
         }

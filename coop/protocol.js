@@ -1,4 +1,4 @@
-export const VERSION = 6;
+export const VERSION = 7;
 export const SNAPSHOT_INTERVAL_MS = 1000 / 30;
 export const INPUT_TIMEOUT_MS = 350;
 export const RECONNECT_MS = 30_000;
