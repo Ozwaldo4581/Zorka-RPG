@@ -3601,11 +3601,17 @@ export class Game {
         return false;
     }
 
+    isValidNPCTacticalLockTarget(player, target) {
+        return target instanceof Player && target === player.npcTarget
+            && Game.prototype.isValidAimLockTarget.call(this, player, target);
+    }
+
     refreshPlayerAimLockFacing(player) {
-        if (!player.isNPC && player.aimLockActive) {
-            player.updateAimLockFacing(target => Game.prototype.isValidAimLockTarget.call(this, player, target),
-                Game.prototype.isWrappedWorld.call(this));
-        }
+        if (!player.aimLockActive) return;
+        const isTargetValid = player.isNPC
+            ? target => Game.prototype.isValidNPCTacticalLockTarget.call(this, player, target)
+            : target => Game.prototype.isValidAimLockTarget.call(this, player, target);
+        player.updateAimLockFacing(isTargetValid, Game.prototype.isWrappedWorld.call(this));
     }
 
     findAimLockTargetAt(lockingPlayer, worldX, worldY, { camera = this.camera, filter = null } = {}) {
@@ -4092,6 +4098,7 @@ export class Game {
         }
         const gamepads = this.getGamepads();
         const prestigeTriggers = [];
+        const lockedNPCs = [];
         const worldRules = this.getWorldRules();
         const experimentalActivity = worldRules.usesRooms
             ? Game.prototype.createExperimentalActivityContext.call(this) : null;
@@ -4109,6 +4116,7 @@ export class Game {
             if (player.isNPC && worldRules.usesRooms
                 && !activeExperimentalAreaIds.has(player.roomId)) {
                 player.npcTarget = null;
+                if (player.aimLockActive) player.clearAimLock();
                 player.shouldFire = false;
                 player.isThrusting = false;
                 continue;
@@ -4269,6 +4277,8 @@ export class Game {
                     const localPlayers = npcCandidates?.players || this.players;
                     const localAsteroids = npcCandidates?.asteroids || this.asteroids;
                     const localHazards = npcCandidates?.hazards || this.hazards;
+                    const usesNPCCombatPatterns = Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player);
+                    const usesTacticalLock = usesNPCCombatPatterns;
                     player.update(dt, {
                         camera: this.camera,
                         others: localPlayers,
@@ -4277,6 +4287,10 @@ export class Game {
                         hazards: localHazards,
                         isNPCTargetCandidate: worldRules.usesRooms
                             ? candidate => Game.prototype.isHostileTarget.call(this, player, candidate)
+                            : null,
+                        usesNPCCombatPatterns,
+                        isAimTargetValid: usesTacticalLock
+                            ? target => Game.prototype.isValidNPCTacticalLockTarget.call(this, player, target)
                             : null,
                         allowTransformations: this.areTransformationsEnabled(),
                         worldRules
@@ -4294,6 +4308,7 @@ export class Game {
                         this.handleFire(player.id);
                         player.shouldFire = false;
                     }
+                    if (player.aimLockActive) lockedNPCs.push(player);
                 } else {
                     // Remote player prediction
                     player.x += player.vx * dt;
@@ -4463,6 +4478,7 @@ export class Game {
                 // Present the bearing after both bodies have moved and contacts have resolved.
                 Game.prototype.refreshPlayerAimLockFacing.call(this, pilot);
             }
+            for (const npc of lockedNPCs) Game.prototype.refreshPlayerAimLockFacing.call(this, npc);
         }
 
         this.reconcileArcadeNPCs();
