@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
+import { Asteroid } from '../entities/asteroid.js';
 import { Player } from '../entities/player.js';
 import { Projectile } from '../entities/projectile.js';
 import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
@@ -14,6 +15,12 @@ import { unpackAdventureSnapshot } from '../coop/snapshot-codec.js';
 import { ADVENTURE_SHOP, EXPERIMENTAL_SHORTCUT_ID } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
+
+function assertAngle(actual, expected) {
+    const delta = actual - expected;
+    assert.ok(Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) < 1e-9,
+        `expected angle ${expected}, got ${actual}`);
+}
 
 function placeInArea(game, pilot, roomId, x, y) {
     game.unindexExperimentalEntity('players', pilot);
@@ -425,6 +432,52 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', { ti
     assert.equal((await ended)[0], 1001);
 });
 
+test('co-op input timeout and last-pilot disconnect clear locks before resume', { timeout: 5000 }, async t => {
+    const origin = 'http://localhost:5173';
+    const simulation = createCoopSimulation();
+    const session = createCoopTransport({ port: 0, origins: new Set([origin]), simulation });
+    t.after(() => session.close());
+    await once(session.server, 'listening');
+    const join = async credentials => {
+        const socket = new WebSocket(`ws://127.0.0.1:${session.server.address().port}`, { origin });
+        await once(socket, 'open');
+        const first = once(socket, 'message');
+        socket.send(JSON.stringify({ type: 'join', code: session.roomCode, version: VERSION, ...credentials }));
+        return { socket, admitted: JSON.parse((await first)[0]) };
+    };
+    const { socket, admitted } = await join({ claim: session.hostClaim });
+    const read = frame => (frame.compact ? unpackAdventureSnapshot(frame.world) : frame.world)
+        .players.find(pilot => pilot.pilot === admitted.id);
+    const waitForLock = async active => {
+        for await (const [packet] of on(socket, 'message', { signal: t.signal })) {
+            const frame = JSON.parse(packet);
+            socket.send(JSON.stringify({ type: 'ack', tick: frame.tick }));
+            if (Boolean(read(frame).target) === active) return;
+        }
+    };
+    const pilot = simulation.game.getHumanPlayer();
+    const target = addCombatTarget(simulation.game);
+    const sendLock = seq => socket.send(JSON.stringify({ type: 'input', seq, action: 'lock',
+        aim: 0, distance: 350, forward: 0, strafe: 0, axes: 'ABSOLUTE', controller: false,
+        trigger: 0, touch: false, hook: false, magnet: false, fire: false }));
+    socket.send(JSON.stringify({ type: 'ack', tick: admitted.tick }));
+    sendLock(0);
+    await waitForLock(true);
+    assert.equal(pilot.lockedAimTarget, target);
+    await waitForLock(false);
+    assert.equal(pilot.lockedAimTarget, null);
+
+    sendLock(1);
+    await waitForLock(true);
+    const disconnected = once([...session.server.clients][0], 'close');
+    socket.close();
+    await disconnected;
+    assert.equal(pilot.lockedAimTarget, null);
+    const resumed = await join({ resume: admitted.resume });
+    assert.equal(resumed.admitted.id, admitted.id);
+    assert.equal(read(resumed.admitted).target, undefined);
+});
+
 test('two co-op pilots at the same shortcut receive their own access, feedback and area handoffs', () => {
     const simulation = createCoopSimulation();
     simulation.admit(1);
@@ -647,6 +700,95 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     assert.equal(view.isInGameplayState(), false);
 });
 
+test('co-op mouse and controller pilots face independent host locks and fire from the corrected headings', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [mouse, controller] = game.players.filter(player => !player.isNPC);
+    controller.x += 500;
+    const addTarget = (pilot, dx, dy) => {
+        const target = new Asteroid(pilot.x + dx, pilot.y + dy, 'small');
+        Object.assign(target, { roomId: pilot.roomId, vx: 0, vy: 0 });
+        game.asteroids.push(target);
+        game.indexExperimentalEntity('asteroids', target);
+        return target;
+    };
+    const mouseTarget = addTarget(mouse, -400, 0);
+    const controllerTarget = addTarget(controller, 0, -350);
+    const step = (first, second) => simulation.step(dt, new Map([[1, first], [2, second]]));
+    const controllerIntent = { controller: true, trigger: 1, aim: -Math.PI / 2 };
+    step({ aim: 0, actions: [{ value: 'lock', aim: Math.PI, distance: 400 }] }, controllerIntent);
+    assert.equal(mouse.lockedAimTarget, mouseTarget);
+    assert.equal(controller.lockedAimTarget, controllerTarget);
+    assertAngle(mouse.rotation, -Math.PI / 2);
+    assertAngle(controller.rotation, 0);
+
+    mouseTarget.vy = 90;
+    controllerTarget.vx = 120;
+    mouse.spawnImmunityTimer = controller.spawnImmunityTimer = 0;
+    mouse.activeGun = 'Antigun';
+    controller.missileLevel = controller.missileAmmo = 1;
+    const launches = [];
+    for (const pilot of [mouse, controller]) {
+        const fire = pilot.fire.bind(pilot);
+        pilot.fire = () => {
+            const shots = fire();
+            for (const shot of shots || []) {
+                assert.equal(shot.owner, pilot);
+                launches.push({ pilot, rotation: Math.atan2(shot.vy, shot.vx) + Math.PI / 2,
+                    muzzle: Math.atan2(shot.y - pilot.y, shot.x - pilot.x) + Math.PI / 2 });
+            }
+            return shots;
+        };
+    }
+    let missileHeading;
+    const fireMissile = controller.fireMissile.bind(controller);
+    controller.fireMissile = () => {
+        const [missile] = fireMissile();
+        assert.equal(missile.owner, controller);
+        missileHeading = Math.atan2(missile.vy, missile.vx) + Math.PI / 2;
+        return [missile];
+    };
+    step({ aim: 0, fire: true }, { ...controllerIntent, aim: Math.PI / 2, fire: true, actions: [{ value: 'missile' }] });
+    assert.equal(launches.length, 3);
+    assert.deepEqual(launches.map(launch => launch.pilot), [mouse, mouse, controller]);
+    for (const [index, expected] of [-Math.PI / 2, Math.PI / 2, 0].entries()) {
+        assertAngle(launches[index].rotation, expected);
+        assertAngle(launches[index].muzzle, expected);
+    }
+    assertAngle(missileHeading, 0);
+    assert.equal(controller.missileAmmo, 0);
+    assert.equal(controller.missileReloadTimer, 12);
+    game.removeProjectile(game.projectiles.find(shot => shot.owner === controller && shot.isMissile));
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    for (const id of [1, 2]) {
+        applyAdventureView(view, simulation.snapshot(id));
+        for (const pilot of [mouse, controller]) {
+            const ship = view.players.find(candidate => candidate.pilot === -pilot.id);
+            assertAngle(ship.rotation, pilot.rotation);
+            assertAngle(ship.rotation, Math.atan2(ship.lockedAimTarget.y - ship.y, ship.lockedAimTarget.x - ship.x) + Math.PI / 2);
+        }
+    }
+
+    step({ aim: 0, actions: [{ value: 'unlock' }] }, { ...controllerIntent, aim: Math.PI / 2 });
+    assert.equal(mouse.lockedAimTarget, null);
+    assertAngle(mouse.rotation, Math.PI / 2);
+    assert.equal(controller.lockedAimTarget, controllerTarget);
+    step({ aim: 0 }, { ...controllerIntent, trigger: 0.25, aim: Math.PI });
+    assert.equal(controller.lockedAimTarget, null);
+    assertAngle(controller.rotation, -Math.PI / 2);
+
+    step({ aim: 0 }, controllerIntent);
+    assert.equal(controller.lockedAimTarget, controllerTarget);
+    step({ aim: 0 }, { controller: false, aim: 0 });
+    assert.equal(controller.lockedAimTarget, null);
+    assertAngle(controller.rotation, Math.PI / 2);
+    step({ aim: 0 }, controllerIntent);
+    assert.equal(controller.lockedAimTarget, null, 'a reconnect with LT held requires a release');
+});
+
 test('co-op draw poses smooth remote motion and preview local aim without changing snapshots', () => {
     const motion = createCoopShipMotion();
     const local = { id: 1, x: 0, y: 0, rotation: 0, roomId: 'sector1' };
@@ -673,6 +815,37 @@ test('co-op draw poses smooth remote motion and preview local aim without changi
     assert.equal(motion.pose(local, 301), local);
     motion.clearAim();
     assert.equal(motion.pose(local, 101), local);
+});
+
+test('host lock snapshots reject manual previews and discard cached previews across lock and lifecycle changes', () => {
+    const motion = createCoopShipMotion();
+    const first = { id: 1, x: 0, y: 0, rotation: 0, roomId: 'sector1' };
+    const locked = { ...first, x: 10, rotation: 1, lockedAimTarget: { id: 2 } };
+    const released = { ...first, x: 20, rotation: 2 };
+
+    motion.previewAim(first, 0, 100);
+    assertAngle(motion.pose(first, 101).rotation, Math.PI / 2);
+    assertAngle(motion.pose(locked, 103).rotation, locked.rotation);
+    motion.update([first], [locked], locked, 33, 110);
+    motion.previewAim(locked, Math.PI, 115);
+    const pose = motion.pose(locked, 120);
+    assertAngle(pose.rotation, locked.rotation);
+    assert.ok(pose.x > first.x && pose.x < locked.x, 'lock preserves local position smoothing');
+
+    motion.update([locked], [released], released, 33, 143);
+    assertAngle(motion.pose(released, 145).rotation, released.rotation);
+    motion.previewAim(released, 0, 146);
+    assertAngle(motion.pose(released, 147).rotation, Math.PI / 2);
+
+    for (const [incoming, gap] of [
+        [{ ...released, isDead: true }, 33], [{ ...released, deaths: 1 }, 33],
+        [{ ...released, roomId: 'hallway' }, 33], [{ ...released, presentationWarp: 1 }, 33],
+        [{ ...released, x: 500 }, 33], [{ ...released }, 150], [{ ...released, id: 3 }, 33]
+    ]) {
+        motion.previewAim(released, 0, 149);
+        motion.update([released], [incoming], incoming, gap, 150);
+        assertAngle(motion.pose({ ...incoming, id: first.id, isDead: false }, 151).rotation, incoming.rotation);
+    }
 });
 
 test('large co-op snapshots stop at the byte cap and resume with fresh state', async t => {

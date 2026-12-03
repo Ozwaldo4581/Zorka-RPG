@@ -4,6 +4,12 @@ The host needs Node.js and the same checkout as the browser build. Install depen
 
 Run the same revision on the host and browsers with protocol v7. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
 
+## Target-lock playtest
+
+With two pilots, hold right mouse on different eligible targets. Move each pointer away and check that both local and remote ships continue facing their own targets. Strafe and fire while locked. Absolute thrust follows world axes, and Newtonian thrust follows the locked facing. Release right mouse and move the pointer to check unlocked aiming. Reacquire, destroy the target, then reconnect with the same tab to check lock cleanup and seat recovery. On controller, repeat with LT and use the right stick to check manual aim after release.
+
+The host owns lock acquisition, facing and firing. The local mouse preview resumes with fresh pointer movement when unlocked. The co-op touch controls support movement and firing. Touch hold-to-lock is available in solo Adventure.
+
 ## Slice 6 milestone verification
 
 The [acceptance checklist](OPEN_WORLD_ACCEPTANCE.md) records the release evidence. Production Chromium tested the full world route in both directions in solo and co-op, with seeded doorway approaches followed by live flight through every hallway. The host and test clients used loopback. The transport probes queued ordered game messages and ACKs in both directions with one-way delays of 10 ± 3 ms, 45 ± 12 ms and 110 ± 30 ms. Those represent nominal round trips of 20, 90 and 220 ms. The simulation left TCP and WebSocket heartbeats on loopback and injected delay and jitter into gameplay messages.

@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 
 import { Game, AIM_POINT_ASSIST_CSS_PIXELS, WORLD_HEIGHT, WORLD_WIDTH } from '../game.js';
 import { Camera } from '../camera.js';
+import { Asteroid } from '../entities/asteroid.js';
 import { Player } from '../entities/player.js';
+import { Projectile } from '../entities/projectile.js';
+
+function assertAngle(actual, expected) {
+    const delta = actual - expected;
+    assert.ok(Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) < 1e-9,
+        `expected angle ${expected}, got ${actual}`);
+}
 
 const mouseInput = overrides => ({
     x: 1920,
@@ -110,8 +118,12 @@ test('target locking rotates player movement while preserving NPC steering', () 
     const npc = new Player(100, 100, 3);
     npc.isNPC = true;
     npc.beginAimLock({ x: 200, y: 100, radius: 10 });
-    npc.updateNPC = (_dt, _others, _asteroids, setForce) => setForce({ x: 123, y: 456 });
+    npc.updateNPC = (_dt, _others, _asteroids, setForce) => {
+        npc.rotation = 1;
+        setForce({ x: 123, y: 456 });
+    };
     npc.update(0.1, { keys: { KeyW: true }, mouse: mouseInput({ m2Held: true }), isAimTargetValid: () => true });
+    assertAngle(npc.rotation, 1);
     assert.ok(npc.vx > 0);
     assert.ok(npc.vy > 0);
 });
@@ -307,53 +319,139 @@ test('mouse acquisition padding remains wrap-aware across both world seams', () 
     assert.equal(findMouseTarget([target], 4, 4), target);
 });
 
-test('mouse aim reaches Player rotation as absolute unless an actual mouse lock is active', () => {
-    const target = { x: 100, y: 100, radius: 10 };
-    const player = new Player(0, 0, 1);
+test('Adventure mouse lock tracks both bodies, ignores pointer aim and restores it on release or invalidation', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const game = new Game(null, { headless: true });
+    game.startExperimentalMode();
+    const player = game.getHumanPlayer();
     player.controlMode = 'KEYBOARD';
-    const fakeGame = {
-        mouse: { x: 400, y: 300, m2Held: false },
-        scale: 2,
-        players: [player],
-        getMouseControlledPlayer: Game.prototype.getMouseControlledPlayer,
-        isValidAimLockTarget: () => true,
-        getDesignPoint: () => ({ x: 700, y: 500 })
+    game.scale = 1;
+    game.canvas = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+    const asteroid = new Asteroid(player.x + 360, player.y, 'small');
+    Object.assign(asteroid, { roomId: player.roomId, vx: 0, vy: 0 });
+    game.asteroids.push(asteroid);
+    game.indexExperimentalEntity('asteroids', asteroid);
+    const dt = 1 / 60;
+    game.update(dt);
+    const moveMouse = (x, y) => game.updateMouseAimPosition({ clientX: x, clientY: y });
+    const lockAt = (x, y) => {
+        moveMouse(x, y);
+        Object.assign(game.mouse, { m2Held: true, m2Pressed: true });
+        game.update(dt);
     };
-    const event = { movementX: 20, movementY: -10 };
-    const updateAim = (targetIsValid = () => true) => player.update(0, {
-        keys: {},
-        mouse: fakeGame.mouse,
-        isAimTargetValid: targetIsValid
+    const expectedFacing = () => Math.atan2(asteroid.y - player.y, asteroid.x - player.x) + Math.PI / 2;
+    const release = () => {
+        Object.assign(game.mouse, { m2Held: false, m2Released: true });
+        game.update(dt);
+        assert.equal(player.lockedAimTarget, null);
+    };
+
+    lockAt(960, 150);
+    assert.equal(player.lockedAimTarget, null);
+    assertAngle(player.rotation, 0);
+    release();
+
+    const targetScreen = game.camera.worldToScreen(asteroid.x, asteroid.y);
+    lockAt(targetScreen.x, targetScreen.y - 100); // The existing padding accepts this off-center aim.
+    assert.equal(player.lockedAimTarget, asteroid);
+    assertAngle(player.rotation, Math.PI / 2);
+    assert.deepEqual([player.vx, player.vy], [0, 0]);
+
+    moveMouse(660, 540);
+    asteroid.vy = 240;
+    for (let step = 0; step < 3; step++) {
+        const oldRotation = player.rotation;
+        game.update(dt);
+        assertAngle(player.rotation, expectedFacing());
+        assert.ok(player.rotation > oldRotation);
+    }
+    asteroid.vy = 0;
+    game.keys.KeyS = true;
+    const oldRotation = player.rotation;
+    game.update(dt);
+    assertAngle(player.rotation, expectedFacing());
+    assert.ok(player.rotation < oldRotation);
+    game.keys.KeyS = false;
+
+    release(); // The latest absolute pointer position is already available.
+    assertAngle(player.rotation, -Math.PI / 2);
+    const nextScreen = game.camera.worldToScreen(asteroid.x, asteroid.y);
+    lockAt(nextScreen.x, nextScreen.y);
+    assert.equal(player.lockedAimTarget, asteroid);
+
+    moveMouse(960, 850);
+    game.destroySmallAsteroidEnvironmentally(asteroid);
+    game.update(dt);
+    assert.equal(player.lockedAimTarget, null);
+    assertAngle(player.rotation, Math.PI);
+});
+
+test('Adventure clears removed, expired and out-of-area locks without reacquiring while RMB stays held', () => {
+    const game = new Game(null, { headless: true });
+    game.startExperimentalMode();
+    const player = game.getHumanPlayer();
+    player.controlMode = 'KEYBOARD';
+    Object.assign(game.mouse, mouseInput({ m2Held: true, x: 660, y: 540 }));
+    const dt = 1 / 60;
+    game.update(dt);
+    const target = new Projectile(player.x + 600, player.y, 0, 0);
+    Object.assign(target, { roomId: player.roomId, isMissile: true, lifeSpan: 10 });
+    game.addProjectile(target);
+    const lock = () => {
+        player.beginAimLock(target);
+        game.update(dt);
+        assert.equal(player.lockedAimTarget, target);
+        assertAngle(player.rotation, Math.PI / 2);
+    };
+    const assertManualAim = () => {
+        game.update(dt);
+        assert.equal(player.lockedAimTarget, null);
+        assertAngle(player.rotation, -Math.PI / 2);
+    };
+
+    lock();
+    const roomId = target.roomId;
+    game.unindexExperimentalEntity('projectiles', target);
+    target.roomId = game.experimentalRooms.find(room => room.id !== roomId).id;
+    game.indexExperimentalEntity('projectiles', target);
+    assertManualAim();
+
+    game.unindexExperimentalEntity('projectiles', target);
+    target.roomId = roomId;
+    game.indexExperimentalEntity('projectiles', target);
+    lock();
+    game.removeProjectile(target);
+    assertManualAim();
+
+    const expiring = new Projectile(player.x + 600, player.y, 0, 0);
+    Object.assign(expiring, { roomId, isSkinnyMissile: true, lifeSpan: dt / 2 });
+    game.addProjectile(expiring);
+    player.beginAimLock(expiring);
+    game.update(dt);
+    assert.equal(player.lockedAimTarget, null);
+    assertManualAim();
+});
+
+test('near-coincident locks hold their last rotation and wrapped locks face across the seam', () => {
+    const player = new Player(1, 100);
+    const target = { x: 1, y: 100 };
+    player.rotation = 1;
+    player.beginAimLock(target);
+    const update = wrap => player.update(0, {
+        pilotIntent: { aim: Math.PI }, worldRules: { wrap }, isAimTargetValid: () => true
     });
-    const expectedRotation = (x, y) => Math.atan2(y - 540, x - 960) + Math.PI / 2;
+    update(false);
+    assertAngle(player.rotation, 1);
+    target.x = 2.5;
+    update(false);
+    assertAngle(player.rotation, 1);
+    assert.equal(player.lockedAimTarget, target);
 
-    Game.prototype.updateMouseAimPosition.call(fakeGame, event);
-    updateAim();
-    assert.equal(player.rotation, expectedRotation(700, 500));
-
-    fakeGame.mouse.m2Held = true;
-    Game.prototype.updateMouseAimPosition.call(fakeGame, event);
-    updateAim();
-    assert.equal(player.rotation, expectedRotation(700, 500));
-
-    player.beginAimLock(target);
-    Game.prototype.updateMouseAimPosition.call(fakeGame, event);
-    updateAim();
-    assert.equal(player.rotation, expectedRotation(710, 495));
-
-    fakeGame.isValidAimLockTarget = () => false;
-    Game.prototype.updateMouseAimPosition.call(fakeGame, event);
-    updateAim(() => false);
-    assert.equal(player.rotation, expectedRotation(700, 500));
-    assert.equal(player.aimLockActive, false);
-
-    player.beginAimLock(target);
-    fakeGame.mouse.m2Held = false;
-    fakeGame.isValidAimLockTarget = () => true;
-    Game.prototype.updateMouseAimPosition.call(fakeGame, event);
-    updateAim();
-    assert.equal(player.rotation, expectedRotation(700, 500));
-    assert.equal(player.aimLockActive, false);
+    target.x = WORLD_WIDTH - 5;
+    update(true);
+    assertAngle(player.rotation, -Math.PI / 2);
+    update(false);
+    assertAngle(player.rotation, Math.PI / 2);
 });
 
 test('cursor visibility derives only from a valid keyboard Player 1 lock', () => {

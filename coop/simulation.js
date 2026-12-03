@@ -54,6 +54,12 @@ export function createCoopSimulation({ now } = {}) {
             game.update(dt);
             for (const [pilot, camera] of game.coopCameras) camera.follow(pilot);
         },
+        clearPilotInput(id) {
+            const pilot = activePilots.get(id);
+            if (!pilot) return;
+            pilot.resetControllerAimLock(true);
+            game.updateHeldUtilityIntents(pilot, null, {});
+        },
         maintainWorld() {
             game.reconcileExperimentalWorldRespawns();
         },

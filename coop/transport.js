@@ -70,6 +70,8 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
         pilot.socket = null;
         pilot.expiresAt = Date.now() + RECONNECT_MS;
         pilot.input = null;
+        // If the last socket closed, there may be no simulation tick before a resume snapshot.
+        simulation.clearPilotInput?.(pilot.id);
     }
 
     function expire(now) {
@@ -179,6 +181,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             pilot.inFlightBytes = 0;
             pilot.acknowledgedTick = -1;
             pilot.acknowledgedEventCursor = 0;
+            if (oldSocket) simulation.clearPilotInput?.(pilot.id);
             oldSocket?.close(1008, 'Connection replaced');
             sendSnapshot(pilot, { type: 'admitted', version: VERSION, id: pilot.id, resume: pilot.credential });
         });

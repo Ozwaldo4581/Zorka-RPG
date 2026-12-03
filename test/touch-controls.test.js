@@ -121,6 +121,35 @@ test('touch hold reuses camera conversion, padded ranking, and ship/asteroid fil
     assert.equal(game.touch.aim.mode, 'LOCK_HOLD');
 });
 
+test('a touch lock survives lift and controls facing until a new aim drag cancels it', () => {
+    const { game } = createTouchGame();
+    const player = game.players[0];
+    const target = new Asteroid(0, 100, 'small');
+    game.getPlayerOneCamera = () => ({ screenToWorld: () => ({ x: 0, y: 100 }) });
+    game.findAimLockTargetAt = () => target;
+    const update = () => player.update(0, {
+        mouse: { x: 1400, y: 540 }, touchIntent: game.getTouchIntent(), isAimTargetValid: () => true
+    });
+    const assertFacing = expected => {
+        const delta = player.rotation - expected;
+        assert.ok(Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) < 1e-9);
+    };
+
+    game.handleTouchPointerDown(touchEvent(7, 3010, 220, 100));
+    assert.equal(Game.prototype.updateTouchAimLock.call(game, 100 + TOUCH_LOCK_HOLD_MS), true);
+    game.handleTouchPointerEnd(touchEvent(7, 3010, 220));
+    update();
+    assert.equal(player.lockedAimTarget, target);
+    assertFacing(Math.PI);
+
+    game.handleTouchPointerDown(touchEvent(8, 3010, 220, 500));
+    game.handleTouchPointerMove(touchEvent(8, 3010 + TOUCH_AIM_DRAG_THRESHOLD * 3, 220));
+    update();
+    assert.equal(player.lockedAimTarget, null);
+    assertFacing(Math.PI / 2);
+    assert.equal(player.shouldFire, true);
+});
+
 test('HUD touch priority consumes upgrades and capsules before assigning controls', () => {
     const { game } = createTouchGame();
     const player = game.players[0];

@@ -1811,22 +1811,6 @@ export class Game {
     }
 
     updateMouseAimPosition(event) {
-        const player = this.getMouseControlledPlayer();
-        const target = player?.lockedAimTarget;
-        const hasActiveMouseLock = Boolean(
-            this.mouse.m2Held
-            && target
-            && Number.isFinite(target.x)
-            && Number.isFinite(target.y)
-            && this.isValidAimLockTarget(player, target)
-        );
-
-        if (hasActiveMouseLock) {
-            this.mouse.x += event.movementX / this.scale;
-            this.mouse.y += event.movementY / this.scale;
-            return;
-        }
-
         const point = this.getDesignPoint(event);
         this.mouse.x = point.x;
         this.mouse.y = point.y;
@@ -3444,6 +3428,7 @@ export class Game {
         if (this.gameState === GAME_MODE.EXPERIMENTAL && player.isNPC
             && !Game.prototype.hasHumanInExperimentalArea.call(this, player.roomId)) return;
         
+        Game.prototype.refreshPlayerAimLockFacing.call(this, player);
         const projs = player.fire();
         if (projs && projs.length > 0) {
             if (this.gameState === GAME_MODE.EXPERIMENTAL) {
@@ -3462,6 +3447,7 @@ export class Game {
         const player = this.players.find(candidate => candidate.id === playerId);
         if (!player || player.isDead || player.isNPC || player.isWeaponLocked()
             || this.victoryFadeActive || this.victoryScreenActive) return false;
+        Game.prototype.refreshPlayerAimLockFacing.call(this, player);
         const missiles = player.fireMissile();
         if (!missiles?.length) return false;
         missiles.forEach(missile => {
@@ -3570,6 +3556,13 @@ export class Game {
                 && target.lifeSpan > 0;
         }
         return false;
+    }
+
+    refreshPlayerAimLockFacing(player) {
+        if (!player.isNPC && player.aimLockActive) {
+            player.updateAimLockFacing(target => Game.prototype.isValidAimLockTarget.call(this, player, target),
+                Game.prototype.isWrappedWorld.call(this));
+        }
     }
 
     findAimLockTargetAt(lockingPlayer, worldX, worldY, { camera = this.camera, filter = null } = {}) {
@@ -4083,7 +4076,10 @@ export class Game {
                 if (this.coopPilots && !player.isNPC) {
                     const received = this.coopInputs.get(-player.id);
                     const input = received?.shopOpen ? null : received;
-                    if (received?.shopOpen) player.clearAimLock();
+                    if (!input || (!input.controller && (player.controllerAimLockPhase === 'SEARCHING'
+                        || player.controllerAimLockPhase === 'ACQUIRED'))) {
+                        player.resetControllerAimLock(true);
+                    }
                     for (const { value: action, aim, distance } of received?.actions || []) {
                         const [kind, product] = action.split(':');
                         if (['weapon', 'select', 'utility', 'modify'].includes(kind)) {
@@ -4108,7 +4104,7 @@ export class Game {
                                 player, { x: Math.cos(input.aim), y: Math.sin(input.aim) });
                             if (target) player.acquireControllerAimLock(target);
                         }
-                    } else if (!input) player.resetControllerAimLock(true);
+                    }
                     this.updateHeldUtilityIntents(player, null, input || {});
                     const missileIntent = actions.some(action => action.value === 'missile') && player.canFireMissile();
                     player.update(dt, {
@@ -4409,6 +4405,8 @@ export class Game {
                 if (pilot.isDead || pilot.isEliminated || pilot.isNPC) continue;
                 Game.prototype.updateExperimentalShortcutInteraction.call(this, pilot);
                 this.resolveExperimentalPlayerRoomMembership(pilot);
+                // Present the bearing after both bodies have moved and contacts have resolved.
+                Game.prototype.refreshPlayerAimLockFacing.call(this, pilot);
             }
         }
 

@@ -12,6 +12,8 @@ Arcade, Arena and Local PvP artwork is noninteractive. Do not wire old routes ba
 
 Keyboard/mouse, controller and touch → Game input coordination → normalized Player intent → `Player.update()` / movement and aim → stateless physics and world constraints → canonical position/velocity → camera, HUD, audio and rendering.
 
+Aim intent → Game acquires and validates the target → Player faces the valid target before computing direction-relative thrust. Without a valid lock, Player uses manual aim. Absolute thrust uses world axes. Adventure refreshes the locked bearing after contacts and area updates.
+
 Held primary intent → `Game.handleFire()` → `Player.fire()` → Player-owned eligibility/clip/timer → canonical projectile insertion → `Projectile` flight → area-aware wall/collision checks → authoritative Game outcome. Manual E Missile intent → Game missile dispatch → `Player.fireMissile()` → independent unlock/ammo/shot/reload eligibility → projectile insertion. Manual reload routes to the requested living human's eligible channels. Projectile homing reads the owning player's valid lock; Missile fallback remains projectile-owned. HUD reads ammo and timers, not a separate timer system.
 
 On blur, visibility change, modal transition or death, use existing input/lock reset paths as applicable. For browser-default suppression, preserve the original events for game handlers; do not accidentally prevent text editing or install duplicate global listeners.
@@ -65,7 +67,7 @@ Test filenames may retain historical terminology. Inspect actual assertions and 
 
 ## Private co-op authority
 
-Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative collision, rewards, room and respawn state → tick-numbered snapshot scoped to the recipient → browser tactical view and personal HUD.
+Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative locks, ship rotation, collision, rewards, room and respawn state → tick-numbered snapshot scoped to the recipient → browser tactical view and personal HUD. Hydrated locks suppress local manual aim previews.
 
 Large relevant snapshots → protocol v7 shares common record fields and repeated strings when that encoding fits fewer bytes → browser expands the records before applying the snapshot. A cumulative acknowledgement also releases presentation events through the acknowledged frame's event cursor. The transport retains its four-frame, 256 KiB in-flight window and 128 KiB per-frame limit.
 
