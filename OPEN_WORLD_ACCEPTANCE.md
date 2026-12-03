@@ -1,6 +1,12 @@
 # Open World Integration acceptance
 
-Development branch `codex/open-world-topology`. Reviewed against `origin/main` at `3076bb4` and original Zorka at `b51cfe2`. The original checkout served as the read-only geography and encounter reference.
+Development branch `codex/open-world-topology`. Reviewed against the pre-integration `main` at `3076bb4` and original Zorka at `b51cfe2`. The original checkout served as the read-only geography and encounter reference. The [implementation PR #69](https://github.com/Ozwaldo4581/Zorka-RPG/pull/69) merged into `main` at `9b8e698`.
+
+## Final project-owner acceptance
+
+The project owner accepted the Open World Integration milestone. Single-player Adventure worked satisfactorily in owner playtesting. The production itch.io build connected through an account-free Cloudflare Quick Tunnel, four browser clients joined the same room simultaneously, and all gameplay checks exercised in the initial owner multiplayer playtest passed.
+
+Testing with independent remote computers and internet connections remains outstanding. Maximum-density multiplayer pacing is below target in the measured runs and remains open. Heavy-load BBG restoration timing and physical-device coverage also remain open. Single-player and multiplayer performance optimization will be handled in future development. [Working Quick Tunnel setup](COOP_PLAYTEST.md#account-free-cloudflare-quick-tunnel)
 
 ## Implementation slices
 
@@ -41,9 +47,10 @@ Verified means the cited behavior was exercised through a test, a production bro
 | BBG world continuity, including other sectors, individual death, reconnect, and no global victory or forced transition | Verified | BBG and co-op lifecycle tests plus production Chromium. Controlled-clock and sustained results are in the playtest record |
 | Shared multiplayer world, selective area simulation and sector-scoped sync with multiple pilots | Verified | Recipient snapshots, real transport, full-route flight and sustained test. Stable IDs, stale entries, aim locks, shot owner references, effects and resynchronization are covered |
 | Existing co-op framework, host authority, 128 KiB cap and backpressure | Verified | Protocol 7 still uses the private WebSocket host and Game. Dense transport regression, event-ack tests and sustained maximum-density samples cover the correction |
-| Smooth delivery at the 30 snapshots/sec target under sustained maximum density | Incomplete | Default-density loopback held about 30 snapshots/sec. The final maximum-density repeat ranged from about 5.8–22.3 snapshots/sec across delay profiles and combat placements. Owner hardware and actual internet conditions remain open |
+| Smooth delivery at the 30 snapshots/sec target under sustained maximum density | Incomplete | Default-density loopback held about 30 snapshots/sec. The final maximum-density repeat ranged from about 5.8–22.3 snapshots/sec across delay profiles and combat placements. Maximum-density performance remains open for future optimization |
 | Physical gamepads, touch hardware and broader browser/device matrix | Implemented but not fully verified | Chromium simulated a controller and injected touch input. Playtesting on physical devices remains open |
-| Private internet tunnel, real WAN jitter and four human-operated browsers under sustained load | Implemented but not fully verified | Local WebSocket clients and production Chromium cover the local pieces. Internet testing requires an authorized host and remote pilot |
+| Production itch.io connectivity through an account-free Quick Tunnel, with four simultaneous browser clients | Verified | Project-owner playtesting confirmed that four browsers joined one room and all exercised gameplay checks passed |
+| Co-op between independent remote computers and internet connections, including sustained load and real WAN performance | Implemented but not fully verified | Owner testing confirmed tunnel connectivity and four browser clients in one room. Independent-network testing remains outstanding |
 | Optional separate New Game Plus world and BBG completion rewards | Intentionally deferred | Outside the milestone |
 | Persistent online accounts, cross-session co-op progression, database infrastructure, public deployment, backend migration, MMO infrastructure and equipment loot | Intentionally deferred | Outside the milestone |
 
@@ -62,22 +69,6 @@ Verified means the cited behavior was exercised through a test, a production bro
 - The branch review covered the world factory, Adventure startup and shops, profile compatibility, shared combat lifecycle, co-op transport and presentation. Profile storage keys and the private backend remain in use. Dormant legacy victory and New Game Plus scaffolding has no active Adventure route. The old mode IDs and asset paths are compatibility surfaces. Protocol 7 requires matching host and browser builds.
 - The production preview still reports a missing `/favicon.ico`, also seen before this slice. Browsers continue to fetch the original Sector 9 artwork using its existing asset path.
 
-## Readiness
-
-Ready for project-owner review. The local gameplay checks and payload cap support merging for the private playtest milestone. Maximum-density pacing is the main remaining performance risk. Before treating 30 snapshots/sec as a release target at maximum density, repeat that load on the intended host with actual remote pilots.
-
-## Owner playtest and review
+## Repeatable playtest
 
 Use the [private playtest instructions](COOP_PLAYTEST.md) for localhost setup and reconnect. Start with one fresh pilot and complete a normal 1 → 9 → 1 route. In co-op, have one of two pilots unlock the three shortcuts from their far sectors and meet the other at their Sector 1 entrances. Shop with one pilot while another continues fighting. Clear the BBG, leave the host running, and return after five minutes. Run the private internet check only with an already authorized endpoint and remote participants.
-
-### Recommended pull request
-
-**Title**
-
-Integrate the nine-sector Adventure world and verify private co-op
-
-**Description**
-
-Restores original Zorka geography in solo Adventure and private co-op, with open normal routes, a Sector 1 starter hub and consolidated shop, shared regional populations, per-pilot shortcuts, and the Sector 9 BBG encounter. Individual respawns preserve the world. The existing authoritative host now sends recipient-specific snapshots, with lossless packing for dense frames within the existing cap.
-
-Verification includes a direct reference comparison, the production build, automated regressions, solo and two-pilot Chromium, and sustained private WebSockets at three simulated latency profiles. Live internet and physical-device checks remain open. The existing co-op progression model stays session-based.
