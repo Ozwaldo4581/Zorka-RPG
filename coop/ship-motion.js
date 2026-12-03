@@ -12,28 +12,25 @@ export function createCoopShipMotion() {
     function pose(ship, now = performance.now()) {
         if (!ship) return ship;
         const blend = blends.get(ship);
-        if (!blend) {
-            if (aimPreview?.id === ship.id && !ship.isDead && now < aimPreview.until) {
-                return { x: ship.x, y: ship.y, rotation: aimPreview.rotation };
-            }
-            return ship;
-        }
-        const mix = Math.min(1, Math.max(0, (now - blend.start) / blend.duration));
-        if (mix === 1) return ship;
+        const preview = aimPreview?.id === ship.id && !ship.isDead && now < aimPreview.until;
+        const rotation = preview ? aimPreview.rotation : ship.rotation;
+        const mix = blend ? Math.min(1, Math.max(0, (now - blend.start) / blend.duration)) : 1;
+        if (mix === 1) return preview ? { x: ship.x, y: ship.y, rotation } : ship;
         return {
             x: blend.x + (ship.x - blend.x) * mix,
             y: blend.y + (ship.y - blend.y) * mix,
-            rotation: blend.rotation + blend.turn * mix
+            rotation: preview || blend.positionOnly ? rotation : blend.rotation + blend.turn * mix
         };
     }
 
-    function blendTo(entity, previous, gap, now) {
+    function blendTo(entity, previous, gap, now, positionOnly = false) {
         const from = pose(previous, now);
+        if (positionOnly && from.x === entity.x && from.y === entity.y) return;
         const angle = entity.rotation - from.rotation;
         blends.set(entity, {
             x: from.x, y: from.y, rotation: from.rotation,
             turn: Math.atan2(Math.sin(angle), Math.cos(angle)), start: now,
-            duration: Math.max(SNAPSHOT_INTERVAL_MS, Math.min(gap, 50))
+            positionOnly, duration: Math.max(SNAPSHOT_INTERVAL_MS, Math.min(gap, 50))
         });
     }
 
@@ -44,11 +41,13 @@ export function createCoopShipMotion() {
             const previousById = new Map(previousShips.map(ship => [ship.id, ship]));
             for (const ship of ships) {
                 const previous = previousById.get(ship.id);
-                if (ship === local || !previous || previous.roomId !== ship.roomId
+                if (!previous || previous.roomId !== ship.roomId
+                    || previous.presentationWarp !== ship.presentationWarp
+                    || previous.deaths !== ship.deaths
                     || previous.isDead || ship.isDead || previous.isEliminated || ship.isEliminated
                     || Math.hypot(ship.x - previous.x, ship.y - previous.y) > MAX_BLEND_DISTANCE) continue;
 
-                blendTo(ship, previous, gap, now);
+                blendTo(ship, previous, gap, now, ship === local);
             }
         },
         updateProjectiles(previousProjectiles, projectiles, gap, now) {

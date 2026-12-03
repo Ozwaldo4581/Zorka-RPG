@@ -320,3 +320,32 @@ test('projectile draw poses blend by snapshot ID and skip new or detonated shots
     motion.updateProjectiles([nextPrimary], [afterGap], 125, 258);
     assert.equal(motion.pose(afterGap, 265), afterGap);
 });
+
+test('co-op camera shares the local draw pose and snaps across presentation discontinuities', () => {
+    const motion = createCoopShipMotion();
+    const first = { id: 1, roomId: 'sector1', x: 100, y: 200, rotation: 0, presentationWarp: 0 };
+    const next = { ...first, x: 120, rotation: 1 };
+    motion.update([first], [next], next, 40, 100);
+    motion.previewAim(next, 0, 105);
+    const camera = { follow(pose) { this.x = pose.x; this.y = pose.y; } };
+    const view = {
+        players: [next], camera, coopShipPose: motion.pose,
+        draw() {
+            assert.deepEqual(this.coopLocalDrawPose, { x: 110, y: 200, rotation: Math.PI / 2 });
+            assert.equal(camera.x, this.coopLocalDrawPose.x);
+            assert.equal(camera.y, this.coopLocalDrawPose.y);
+        }
+    };
+    Game.prototype.drawCoopFrame.call(view, 120);
+    assert.equal(camera.x, 120);
+    assert.equal(view.coopLocalDrawPose, null);
+
+    motion.clearAim();
+    const movedRoom = { ...next, x: 125, roomId: 'sector0' };
+    const respawn = { ...next, x: 128, deaths: 1 };
+    const teleport = { ...next, x: 133, presentationWarp: 1 };
+    for (const incoming of [movedRoom, respawn, teleport]) {
+        motion.update([next], [incoming], incoming, 33, 140);
+        assert.equal(motion.pose(incoming, 145), incoming);
+    }
+});

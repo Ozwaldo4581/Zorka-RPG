@@ -9,7 +9,7 @@ import { drawExplosionEffect, drawFloatingTextEffect } from '../ui/adventure_eff
 const playerFields = [
     'name', 'isNPC', 'isDead', 'isEliminated', 'entityType', 'vx', 'vy',
     'currentHP', 'maxHP', 'hasForcefield', 'shieldCharges', 'maxShieldCharges', 'shieldRechargeDelay',
-    'shieldLossPulseTimer', 'hullLossPulseTimer', 'spawnImmunityTimer', 'respawnTimer',
+    'presentationWarp', 'shieldLossPulseTimer', 'hullLossPulseTimer', 'spawnImmunityTimer', 'respawnTimer',
     'isSpecter', 'isExperimentalFleeingNPC', 'specterAge', 'specterLifeSpan', 'isMartian', 'isCyborg', 'isDimensionX', 'isEventHorizon',
     'highTide', 'scrapMagnetActive', 'activeGun', 'equippedPrimaryGun', 'weaponStreamCounts',
     'projectileUpgradeCount', 'speedUpgradeCount', 'shieldRechargeUpgradeCount', 'deaths',

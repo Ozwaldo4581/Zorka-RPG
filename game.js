@@ -2623,6 +2623,7 @@ export class Game {
             player.y = spawn.y;
             player.previousX = spawn.x;
             player.previousY = spawn.y;
+            if (this.coopPilots) player.presentationWarp = (player.presentationWarp || 0) + 1;
             player.applyStandardRespawnProtection();
             return true;
         }
@@ -3891,7 +3892,7 @@ export class Game {
         if (this.coopViewActive) {
             this.updateExperimentalMessages(dt);
             this.updateCombatMusic(dt);
-            this.draw();
+            this.drawCoopFrame(time);
             requestAnimationFrame(t => this.loop(t));
             return;
         }
@@ -4941,6 +4942,7 @@ export class Game {
             player.previousX = spawn.x;
             player.previousY = spawn.y;
             player.roomId = roomId;
+            if (this.coopPilots) player.presentationWarp = (player.presentationWarp || 0) + 1;
             Game.prototype.indexExperimentalEntity.call(this, 'players', player);
 
             if (player.isNPC) {
@@ -6039,6 +6041,25 @@ export class Game {
         return effect;
     }
 
+    drawCoopFrame(time) {
+        const pilot = this.players[0];
+        const pose = this.coopShipPose?.(pilot, time);
+        if (!pose) {
+            this.draw();
+            return;
+        }
+        // The ship and camera share a single sample. Restore the snapshot
+        // camera afterward for spatial audio and input outside the draw pass.
+        this.coopLocalDrawPose = pose;
+        this.camera.follow(pose);
+        try {
+            this.draw();
+        } finally {
+            this.coopLocalDrawPose = null;
+            this.camera.follow(pilot);
+        }
+    }
+
     draw() {
         if (!this.assets) return;
 
@@ -6298,7 +6319,8 @@ export class Game {
         const drawPrimaryAmmo = this.hud.drawPrimaryAmmo.bind(this.hud);
         visible(source('players', this.players)).forEach(p => {
             if (!p.isDead && !p.isEliminated) {
-                const pose = this.coopShipPose?.(p);
+                const pose = p === this.players[0] && this.coopLocalDrawPose
+                    ? this.coopLocalDrawPose : this.coopShipPose?.(p);
                 const ship = pose && pose !== p ? Object.assign(Object.create(p), pose) : p;
                 ship.draw(ctx, this.assets, camera, p.isNPC || p.isEventHorizon ? undefined : drawPrimaryAmmo);
             }
