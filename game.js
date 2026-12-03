@@ -23,15 +23,14 @@ import {
 import { CircleSpatialHash, forEachNearbyCirclePair } from './world/spatial_hash.js';
 import { ARCADE_BOUNDED_WORLD } from './world/bounded_arena.js';
 import {
-    createExperimentalAreas,
+    ADVENTURE_SHOP,
+    createExperimentalOpenWorldAreas,
     createExperimentalDoors,
     createExperimentalWallSpatialIndexes,
     EXPERIMENTAL_COLLISION_CATEGORY,
-    EXPERIMENTAL_SHORTCUT_ID,
     SECTOR_9_BBG_ENCOUNTER,
     getSector9BBGImageRect,
-    getSector9BBGAnchorWorldPosition,
-    isSector0ShopArea
+    getSector9BBGAnchorWorldPosition
 } from './world/experimental_rooms.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT } from './world_config.js';
 
@@ -57,8 +56,10 @@ export const MISSILE_DAMAGE = 3;
 export const SPRAAK_ASSET_PATH = 'assets/spraak_wings_middle_256.png';
 export const RPG_DEBRIS_DROP_CHANCE = 0.33;
 export const RPG_DEBRIS_SCRAP_VALUE = 10;
+export const ORDINARY_NPC_RESPAWN_MS = 30_000;
+export const BBG_RESPAWN_MS = 300_000;
+const LARGE_ASTEROID_RADIUS = 80;
 const SCRAP_MAGNET_MAX_DEBRIS_SPEED = 2000;
-export const SPACE_BAR_ROUND_PRICE = 100;
 export const SHIP_MODIFICATION_PRICE = 500;
 export const SHIP_MODIFICATION_IDS = Object.freeze([
     'shield', 'shieldRecharge', 'hullProtection', 'hullRecovery', 'projectile',
@@ -75,7 +76,7 @@ export const SHIP_MODIFICATION_CAPS = Object.freeze({
     acceleration: 10,
     maxSpeed: 5
 });
-export const SECTOR_0_WEAPON_CATALOG = Object.freeze([
+export const ADVENTURE_WEAPON_CATALOG = Object.freeze([
     Object.freeze({ id: 'Antigun', label: 'Antigun', prices: Object.freeze([100, 200, 400]) }),
     Object.freeze({ id: 'Doublegun', label: 'Doublegun', prices: Object.freeze([100, 200, 400]) }),
     Object.freeze({ id: 'Missile', label: 'Missile', maxTier: 12, priceForTier: tier => tier * 200 }),
@@ -83,7 +84,7 @@ export const SECTOR_0_WEAPON_CATALOG = Object.freeze([
     Object.freeze({ id: 'Orb', label: 'Orb', prices: Object.freeze([1000, 2500, 4500]) }),
     Object.freeze({ id: 'Ghost', label: 'Ghost', prices: Object.freeze([5000, 10000, 15000]) })
 ]);
-export const SECTOR_0_UTILITY_CATALOG = Object.freeze([
+export const ADVENTURE_UTILITY_CATALOG = Object.freeze([
     Object.freeze({ id: 'Boost', price: 500, input: 'Spacebar' }),
     Object.freeze({ id: 'Emergency Break', price: 500, input: 'Q' }),
     Object.freeze({ id: 'Beam Hook', price: 1000, input: '1' }),
@@ -91,8 +92,6 @@ export const SECTOR_0_UTILITY_CATALOG = Object.freeze([
     Object.freeze({ id: "4d Jacob's Ladder", price: 5000, input: '3' }),
     Object.freeze({ id: '1/100 Black Hole', price: 10000, input: '4' })
 ]);
-// Compatibility export retained for integrations that import the old name.
-export const SECTOR_0_SHOP_PRICES = SECTOR_0_WEAPON_CATALOG;
 
 export function getNPCCapsuleRewardCount(npcLevel) {
     return Math.max(0, Math.floor(Number(npcLevel) || 0) - 3);
@@ -215,6 +214,7 @@ export const EXPERIMENTAL_HALLWAY_ACTIVITY_DEPTH = 1200;
 const EXPERIMENTAL_SPECTER_SPAWN_RADIUS = 70;
 const EXPERIMENTAL_SECTOR_MESSAGE_DURATION = 2.25;
 const EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION = 4.5;
+const EXPERIMENTAL_SHORTCUT_APPROACH_MARGIN = 80;
 const CONTROLLER_AIM_DEADZONE = 0.15;
 const RAY_DISTANCE_TIE_EPSILON = 0.001;
 export const COMBAT_MUSIC_HOLD_DURATION = 5;
@@ -229,7 +229,6 @@ export const SHIELD_RECHARGE_DELAYS = Object.freeze({
 const DEBRIS_DENSITY_COUNTS = Object.freeze([0, 3, 7, 10, 16, 21]);
 const SATELLITE_DENSITY_COUNTS = Object.freeze([0, 3, 5, 6, 9, 14]);
 const VICTORY_FADE_DURATION_SECONDS = 4;
-const EXPERIMENTAL_NEW_GAME_PLUS_LEVEL_STEP = 10;
 
 export function getArenaPopulationTargets(asteroidLevel, debrisLevel, satelliteLevel) {
     return {
@@ -264,12 +263,24 @@ export function getRpgAsteroidClusters(bounds) {
     ];
 }
 
+function isExperimentalSpawnClear(room, point, radius) {
+    const { left, right, top, bottom } = room.bounds;
+    if (point.x - radius < left || point.x + radius > right
+        || point.y - radius < top || point.y + radius > bottom) return false;
+    const outsideCover = (room.spawnExclusionRegions || []).every(exclusion =>
+        point.x + radius < exclusion.left || point.x - radius > exclusion.right
+        || point.y + radius < exclusion.top || point.y - radius > exclusion.bottom);
+    const body = { ...point, radius };
+    return outsideCover && room.walls.every(wall => !circleThickSegmentContact(body, wall, room.wallCollisionThickness));
+}
+
 export function getShieldRechargeDelay(optionValue) {
     return SHIELD_RECHARGE_DELAYS[optionValue] ?? SHIELD_RECHARGE_DELAYS[3];
 }
 
 export class Game {
-    constructor(containerId, { headless = false } = {}) {
+    constructor(containerId, { headless = false, now = () => performance.now() } = {}) {
+        this.worldNow = now;
         this.headless = headless;
         if (!headless) {
             this.container = document.getElementById(containerId);
@@ -324,7 +335,6 @@ export class Game {
         this.pauseMenuCooldown = 0;
         this.activeModal = null;
         this.isShopMenuOpen = false;
-        this.activeSector0Shop = null;
         this.focusBeforeModal = null;
         
         // Gamepad input is opt-in from the main Options screen.
@@ -351,9 +361,6 @@ export class Game {
         this.lastCombatMusicTier = null;
         this.nextArcadeNpcId = 2;
         this.experimentalNewGamePlusCycle = 0;
-        this.experimentalUnlockedShortcutIds = new Set();
-        this.experimentalShortcutPromptedIds = new Set();
-        this.sector9BBGEncounter = null;
         this.victoryFadeTimer = 0;
         this.victoryFadeActive = false;
         this.victoryScreenActive = false;
@@ -412,7 +419,8 @@ export class Game {
             background: await this.loadImage('assets/space_background.webp'),
             explosion: await this.loadImage('assets/explosion_vfx.webp'),
             squidScenery: await this.loadImage('assets/Squid.png'),
-            cranioidScenery: await this.loadImage('assets/Cranioid.png')
+            cranioidScenery: await this.loadImage('assets/Cranioid.png'),
+            [SECTOR_9_BBG_ENCOUNTER.imageAssetKey]: await this.loadImage(SECTOR_9_BBG_ENCOUNTER.imagePath)
         };
     }
 
@@ -876,16 +884,25 @@ export class Game {
     spawnSpraak(anchor, level = null, random = Math.random) {
         if (!anchor) return null;
         const angle = random() * Math.PI * 2;
-        const encounterLevel = Game.prototype.getExperimentalEncounterState.call(this, anchor.roomId)?.npcLevel;
+        const room = Game.prototype.getExperimentalRoom.call(this, anchor.roomId);
         const spraak = new Spraak(
             anchor.x,
             anchor.y,
-            level ?? encounterLevel ?? Game.prototype.getExperimentalEnemyLevel.call(this, 1),
+            room?.spraakLevel ?? level ?? 1,
             random
         );
         const distance = (anchor.radius || 80) + spraak.radius + 55;
-        spraak.x += Math.cos(angle) * distance;
-        spraak.y += Math.sin(angle) * distance;
+        const positionAt = heading => ({
+            x: anchor.x + Math.cos(heading) * distance, y: anchor.y + Math.sin(heading) * distance
+        });
+        let position = positionAt(angle);
+        if (room?.roomNumber > 1) {
+            const positions = Array.from({ length: 8 }, (_, index) => positionAt(angle + index * Math.PI / 4));
+            position = positions.find(point => isExperimentalSpawnClear(room, point, spraak.radius))
+                ?? Game.prototype.findExperimentalSpawn.call(this, spraak.radius, [], room.id, { requireValid: true });
+            if (!position) return null;
+        }
+        Object.assign(spraak, position);
         spraak.id = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
         spraak.roomId = anchor.roomId || this.experimentalRooms?.[0]?.id;
         spraak.clusterAnchor = anchor;
@@ -905,7 +922,7 @@ export class Game {
         if (!cluster) return null;
         const between = ([minimum, maximum]) => minimum + Math.random() * (maximum - minimum);
         const speed = 0.015 + Math.random() * 0.035;
-        return {
+        const orbit = {
             clusterId: cluster.id,
             centerX: cluster.centerX,
             centerY: cluster.centerY,
@@ -914,11 +931,30 @@ export class Game {
             phase: Math.random() * Math.PI * 2,
             angularSpeed: (Math.random() < 0.5 ? -1 : 1) * speed
         };
+        const room = Game.prototype.getExperimentalRoom.call(this, roomId) || this.experimentalRooms[0];
+        const center = { x: orbit.centerX, y: orbit.centerY };
+        if (!room || !(room.roomNumber > 1)
+            || isExperimentalSpawnClear(room, center, Math.max(orbit.radiusX, orbit.radiusY) + LARGE_ASTEROID_RADIUS)) {
+            return orbit;
+        }
+
+        // Use a smaller orbit inside the same field if the full orbit overlaps cover.
+        const { left, right, top, bottom } = room.spawnRegion;
+        const midX = (left + right) / 2;
+        const midY = (top + bottom) / 2;
+        const region = cluster.id === 'top-right'
+            ? { left: midX, right, top, bottom: midY }
+            : { left, right: midX, top: midY, bottom };
+        const radiusX = 120;
+        const radiusY = 80;
+        const position = Game.prototype.findExperimentalSpawn.call(this, LARGE_ASTEROID_RADIUS + radiusX, [], room.id,
+            { region, requireValid: true });
+        return position ? { ...orbit, centerX: position.x, centerY: position.y, radiusX, radiusY } : null;
     }
 
     spawnRpgLargeAsteroid(clusterId, roomId = null) {
         const orbit = Game.prototype.createRpgOrbitConfig.call(this, clusterId, roomId);
-        return this.spawnAsteroid('large', orbit?.centerX, orbit?.centerY, roomId, orbit);
+        return orbit ? this.spawnAsteroid('large', orbit.centerX, orbit.centerY, roomId, orbit) : null;
     }
 
     spawnDebrisBurst(x, y, roomId, count = 1) {
@@ -937,6 +973,10 @@ export class Game {
         window.addEventListener('resize', () => this.resize());
         window.addEventListener('keydown', (e) => {
             this.audio.unlock();
+            if (this.isShopMenuOpen) {
+                if (e.code === 'Escape') this.closeAdventureShop();
+                return;
+            }
             if (this.coopViewActive) return;
             if (e.code === 'Tab') {
                 const target = e.target;
@@ -954,7 +994,7 @@ export class Game {
                 return;
             }
             this.keys[e.code] = true;
-            if (e.code === 'Space' && !e.repeat && Game.prototype.handleSector0Interaction.call(this)) {
+            if (e.code === 'Space' && !e.repeat && this.openAdventureShop()) {
                 this.keys[e.code] = false;
                 e.preventDefault();
                 return;
@@ -978,10 +1018,6 @@ export class Game {
                 this.closeQuitConfirmation();
                 return;
             }
-            if (e.code === 'Escape' && this.isShopMenuOpen) {
-                Game.prototype.closeSector0Shop.call(this);
-                return;
-            }
             if (e.code === 'Escape' && this.isInGameplayState()) {
                 this.togglePauseMenu();
             }
@@ -998,6 +1034,7 @@ export class Game {
             }
         });
         window.addEventListener('mousedown', (e) => {
+            if (this.isShopMenuOpen || this.coopViewActive || e.target?.id === 'btn-adventure-shop-open') return;
             if (this.gameState === 'SPLASH') {
                 this.advanceFromSplash();
                 return;
@@ -1458,29 +1495,29 @@ export class Game {
 
         document.getElementById('btn-quit-yes').addEventListener('click', () => this.confirmQuit());
         document.getElementById('btn-quit-no').addEventListener('click', () => this.closeQuitConfirmation());
-        document.querySelectorAll('[data-shop-weapon]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.handleSector0ShopWeaponIntent.call(this, button.dataset.shopWeapon);
+        const shopMenu = document.getElementById('adventure-shop-menu');
+        const shopActions = {
+            'data-shop-weapon': 'weapon', 'data-shop-select-weapon': 'select',
+            'data-shop-utility': 'utility', 'data-ship-modification': 'modify'
+        };
+        for (const [attribute, kind] of Object.entries(shopActions)) {
+            shopMenu.querySelectorAll(`[${attribute}]`).forEach(button => button.addEventListener('click', () => {
+                if (this.isShopMenuOpen) this.handleAdventureShopAction(kind, button.getAttribute(attribute));
+            }));
+        }
+        shopMenu.querySelectorAll('[data-shop-tab]').forEach(button => button.addEventListener('click', () => {
+            this.selectAdventureShopTab(button.dataset.shopTab);
         }));
-        document.querySelectorAll('[data-shop-select-weapon]').forEach(button => button.addEventListener('click', event => {
-            event.stopPropagation();
-            Game.prototype.handleSector0ShopSelectionIntent.call(this, button.dataset.shopSelectWeapon);
-        }));
-        document.querySelectorAll('[data-shop-utility]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.handleUtilityShopIntent.call(this, button.dataset.shopUtility);
-        }));
-        document.querySelectorAll('[data-ship-modification]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.handleShipModificationIntent.call(this, button.dataset.shipModification);
-        }));
-        document.getElementById('btn-buy-round')?.addEventListener('click', event => {
-            event.stopPropagation();
-            Game.prototype.handleSpaceBarRoundIntent.call(this);
+        shopMenu.addEventListener('keydown', event => {
+            const step = event.code === 'ArrowLeft' ? -1 : event.code === 'ArrowRight' ? 1 : 0;
+            if (!step || !event.target.dataset.shopTab) return;
+            const tabs = Array.from(shopMenu.querySelectorAll('[data-shop-tab]'));
+            const next = tabs[(tabs.indexOf(event.target) + step + tabs.length) % tabs.length];
+            event.preventDefault();
+            this.selectAdventureShopTab(next.dataset.shopTab);
         });
-        document.getElementById('btn-sector-0-shop-back')?.addEventListener('click', () => {
-            Game.prototype.closeSector0Shop.call(this);
-        });
-        document.querySelectorAll('[data-stub-shop-back]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.closeSector0Shop.call(this);
-        }));
+        document.getElementById('btn-adventure-shop-close').addEventListener('click', () => this.closeAdventureShop());
+        document.getElementById('btn-adventure-shop-open').addEventListener('click', () => this.openAdventureShop());
         // Transformation Kills Logic
         const transValueEl = document.getElementById('trans-value');
         const transIncBtn = document.getElementById('trans-inc');
@@ -1536,59 +1573,104 @@ export class Game {
         return (this.players || []).find(player => !player.isNPC) || null;
     }
 
-    isHumanInSector0Shop(player = Game.prototype.getHumanPlayer.call(this)) {
+    canUseAdventureShop(player = Game.prototype.getHumanPlayer.call(this)) {
         return this.gameState === GAME_MODE.EXPERIMENTAL && Boolean(player)
-            && !player.isDead && !player.isEliminated
-            && isSector0ShopArea(player.roomId, this.experimentalRooms || []);
+            && !player.isNPC && !player.isDead && !player.isEliminated
+            && player.roomId === ADVENTURE_SHOP.roomId
+            && Math.hypot(player.x - ADVENTURE_SHOP.x, player.y - ADVENTURE_SHOP.y) <= ADVENTURE_SHOP.radius;
     }
 
-    getHumanSector0InteractionArea(player = Game.prototype.getHumanPlayer.call(this)) {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !player || player.isDead || player.isEliminated) return null;
-        const area = (this.experimentalRooms || []).find(candidate => candidate.id === player.roomId);
-        return area?.roomNumber === 0 && area.interaction ? area : null;
+    canTransactAdventureShop(player) {
+        return !this.coopViewActive && (this.coopPilots ? this.coopPilots.has(player) : this.isShopMenuOpen)
+            && Game.prototype.canUseAdventureShop.call(this, player);
     }
 
-    handleSector0Interaction() {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this);
-        if (!area || this.isShopMenuOpen || this.isPauseMenuOpen || this.activeModal || this.optionsOpenedFromPause) return false;
-        const menuId = {
-            WEAPONS_SHOP: 'sector-0-shop-menu',
-            UTILITY_SHOP: 'utility-shop-menu',
-            SHIP_MODIFICATION: 'ship-modification-menu',
-            SPACE_BAR: 'space-bar-menu'
-        }[area.interaction];
-        return menuId ? Game.prototype.openSector0Shop.call(this, area.interaction, menuId) : false;
+    isAdventureShopAvailable() {
+        return this.coopViewActive ? this.coopShopAvailable : this.canUseAdventureShop();
     }
 
-    openSector0Shop(shopType = 'WEAPONS_SHOP', menuId = 'sector-0-shop-menu') {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this);
-        if (area?.interaction !== shopType || this.isShopMenuOpen
+    openAdventureShop() {
+        if (!this.isAdventureShopAvailable() || this.isShopMenuOpen
             || this.isPauseMenuOpen || this.activeModal || this.optionsOpenedFromPause) return false;
-        this.resetLockInputs?.();
+        this.resetLockInputs();
+        this.keys = {};
+        this.mouse.clicked = false;
         this.isShopMenuOpen = true;
-        this.activeSector0Shop = shopType;
-        document.querySelectorAll?.('[data-sector-0-shop-menu]').forEach(candidate => candidate.classList.add('hidden'));
-        const menu = document.getElementById(menuId);
-        menu?.classList.remove('hidden');
-        Game.prototype.refreshSector0ShopWeaponSelector.call(this);
-        if (shopType === 'WEAPONS_SHOP') Game.prototype.refreshSector0ShopMenu.call(this);
-        if (shopType === 'UTILITY_SHOP') Game.prototype.refreshUtilityShopMenu.call(this);
-        if (shopType === 'SHIP_MODIFICATION') Game.prototype.refreshShipModificationMenu.call(this);
-        if (shopType === 'SPACE_BAR') Game.prototype.refreshSpaceBarMenu.call(this);
-        this.setInitialMenuFocus?.(menu);
+        this.renderedShopState = null;
+        document.getElementById('btn-adventure-shop-open').hidden = true;
+        document.getElementById('adventure-shop-menu').classList.remove('hidden');
+        this.refreshAdventureShop();
+        this.selectAdventureShopTab('weapons');
         return true;
     }
 
-    closeSector0Shop() {
+    closeAdventureShop() {
+        if (!this.isShopMenuOpen) return;
         this.isShopMenuOpen = false;
-        this.activeSector0Shop = null;
-        document.querySelectorAll?.('[data-sector-0-shop-menu]').forEach(menu => menu.classList.add('hidden'));
-        document.getElementById?.('sector-0-shop-weapon-selector')?.classList.add('hidden');
-        return true;
+        this.keys = {};
+        this.mouse.clicked = false;
+        document.getElementById('adventure-shop-menu').classList.add('hidden');
+        this.canvas.focus();
     }
 
-    getSector0ShopOffer(player, weaponId) {
-        const product = SECTOR_0_WEAPON_CATALOG.find(entry => entry.id === weaponId);
+    selectAdventureShopTab(tab) {
+        const menu = document.getElementById('adventure-shop-menu');
+        for (const button of menu.querySelectorAll('[data-shop-tab]')) {
+            const selected = button.dataset.shopTab === tab;
+            button.setAttribute('aria-selected', String(selected));
+            button.tabIndex = selected ? 0 : -1;
+        }
+        for (const panel of menu.querySelectorAll('[data-shop-panel]')) {
+            panel.classList.toggle('hidden', panel.dataset.shopPanel !== tab);
+        }
+        this.setInitialMenuFocus(menu, menu.querySelector(`[data-shop-tab="${tab}"]`))?.focus();
+    }
+
+    updateAdventureShop(dt) {
+        const available = this.isAdventureShopAvailable();
+        const canOpen = available && !this.isPauseMenuOpen && !this.activeModal && !this.optionsOpenedFromPause;
+        document.getElementById('btn-adventure-shop-open').hidden = !canOpen || this.isShopMenuOpen;
+
+        const pad = Array.from(this.getGamepads()).find(Boolean);
+        const held = Boolean(pad?.buttons[0]?.pressed);
+        const pressed = held && !this.shopConfirmHeld;
+        this.shopConfirmHeld = held;
+        if (this.isShopMenuOpen) {
+            if (!available) this.closeAdventureShop();
+            else {
+                this.refreshAdventureShop();
+                this.updateMenuNavigation(dt, pressed);
+            }
+        } else if (canOpen && pressed) {
+            this.openAdventureShop();
+        }
+    }
+
+    handleAdventureShopAction(kind, product, player = Game.prototype.getHumanPlayer.call(this)) {
+        if (this.coopViewActive) return this.sendCoopShopAction?.(`${kind}:${product}`);
+        if (kind === 'weapon') return this.handleAdventureWeaponIntent(product, player);
+        if (kind === 'select') return this.handleAdventureWeaponSelection(product, player);
+        if (kind === 'utility') return this.handleUtilityShopIntent(product, player);
+        if (kind === 'modify') return this.handleShipModificationIntent(product, player);
+        return false;
+    }
+
+    refreshAdventureShop() {
+        const player = this.getHumanPlayer();
+        if (!player) return;
+        const state = JSON.stringify([player.scrap, player.equippedPrimaryGun,
+            player.weaponPurchaseTiers, player.purchasedUtilities, player.shipUpgrades]);
+        if (state === this.renderedShopState) return;
+        this.renderedShopState = state;
+        document.getElementById('adventure-shop-balance').textContent = `Scrap - ${player.scrap}`;
+        this.refreshAdventureWeaponSelector();
+        this.refreshAdventureWeaponShop();
+        this.refreshUtilityShopMenu();
+        this.refreshShipModificationMenu();
+    }
+
+    getAdventureWeaponOffer(player, weaponId) {
+        const product = ADVENTURE_WEAPON_CATALOG.find(entry => entry.id === weaponId);
         if (!product || !player) return null;
         const tier = player.getWeaponPurchaseTier(weaponId);
         const nextTier = tier + 1;
@@ -1598,35 +1680,26 @@ export class Game {
         return { product, tier, nextTier, action: 'purchase', price };
     }
 
-    handleSector0ShopWeaponIntent(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
-        if ((!this.coopPilots && !this.isShopMenuOpen) || !Game.prototype.isHumanInSector0Shop.call(this, player)) return false;
-        const offer = Game.prototype.getSector0ShopOffer.call(this, player, weaponId);
+    handleAdventureWeaponIntent(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)) return false;
+        const offer = Game.prototype.getAdventureWeaponOffer.call(this, player, weaponId);
         if (!offer || offer.action === 'capped') return false;
         if (player.scrap < offer.price || !player.purchaseWeaponTier(weaponId)) return false;
         player.scrap -= offer.price;
-        Game.prototype.refreshSector0ShopMenu.call(this);
-        Game.prototype.refreshSector0ShopWeaponSelector.call(this);
         Game.prototype.saveExperimentalProfile.call(this, player);
         return true;
     }
 
-    purchaseSector0ShopUpgrade(weaponId) {
-        return Game.prototype.handleSector0ShopWeaponIntent.call(this, weaponId);
-    }
-
-    handleSector0ShopSelectionIntent(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
-        if ((!this.coopPilots && !this.isShopMenuOpen) || !Game.prototype.isHumanInSector0Shop.call(this, player)) return false;
+    handleAdventureWeaponSelection(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)) return false;
         if (!player?.selectPrimaryWeapon(weaponId)) return false;
-        Game.prototype.refreshSector0ShopMenu.call(this);
-        Game.prototype.refreshSector0ShopWeaponSelector.call(this);
+        Game.prototype.saveExperimentalProfile.call(this, player);
         return true;
     }
 
-    refreshSector0ShopWeaponSelector() {
+    refreshAdventureWeaponSelector() {
         if (typeof document === 'undefined') return;
         const player = Game.prototype.getHumanPlayer.call(this);
-        const selector = document.getElementById('sector-0-shop-weapon-selector');
-        selector?.classList.toggle('hidden', !this.isShopMenuOpen || !player);
         document.querySelectorAll?.('[data-shop-select-weapon]').forEach(button => {
             const weaponId = button.dataset.shopSelectWeapon;
             const owned = weaponId === 'Ballistic' || Boolean(player?.ownsWeapon?.(weaponId));
@@ -1637,13 +1710,11 @@ export class Game {
         });
     }
 
-    refreshSector0ShopMenu() {
+    refreshAdventureWeaponShop() {
         const player = Game.prototype.getHumanPlayer.call(this);
         if (typeof document === 'undefined') return;
-        const balance = document.getElementById('sector-0-shop-balance');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
         document.querySelectorAll?.('[data-shop-weapon]').forEach(button => {
-            const offer = Game.prototype.getSector0ShopOffer.call(this, player, button.dataset.shopWeapon);
+            const offer = Game.prototype.getAdventureWeaponOffer.call(this, player, button.dataset.shopWeapon);
             const price = button.closest('.shop-row')?.querySelector('.shop-price');
             if (price) price.textContent = offer?.price == null ? '—' : offer.price.toLocaleString('en-US');
             button.textContent = offer?.action === 'capped' ? 'CAPPED' : offer?.product.label || button.dataset.shopWeapon;
@@ -1653,19 +1724,16 @@ export class Game {
     }
 
     getUtilityShopOffer(player, utilityId) {
-        const product = SECTOR_0_UTILITY_CATALOG.find(entry => entry.id === utilityId);
+        const product = ADVENTURE_UTILITY_CATALOG.find(entry => entry.id === utilityId);
         if (!product || !player) return null;
         return { product, price: product.price, owned: player.ownsUtility(utilityId) };
     }
 
     handleUtilityShopIntent(utilityId, player = Game.prototype.getHumanPlayer.call(this)) {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this, player);
-        if ((!this.coopPilots && (!this.isShopMenuOpen || this.activeSector0Shop !== 'UTILITY_SHOP'))
-            || area?.interaction !== 'UTILITY_SHOP') return false;
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)) return false;
         const offer = Game.prototype.getUtilityShopOffer.call(this, player, utilityId);
         if (!offer || offer.owned || player.scrap < offer.price || !player.purchaseUtility(utilityId)) return false;
         player.scrap -= offer.price;
-        Game.prototype.refreshUtilityShopMenu.call(this);
         Game.prototype.saveExperimentalProfile.call(this, player);
         return true;
     }
@@ -1673,39 +1741,14 @@ export class Game {
     refreshUtilityShopMenu() {
         if (typeof document === 'undefined') return;
         const player = Game.prototype.getHumanPlayer.call(this);
-        const balance = document.getElementById('utility-shop-balance');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
         document.querySelectorAll?.('[data-shop-utility]').forEach(button => {
             const offer = Game.prototype.getUtilityShopOffer.call(this, player, button.dataset.shopUtility);
             button.disabled = !offer || offer.owned || player.scrap < offer.price;
         });
     }
 
-    getSpaceBarRoundOffer(player = Game.prototype.getHumanPlayer.call(this)) {
-        const room = Game.prototype.getExperimentalRoom.call(this, player?.experimentalLastCombatRoomId || 'experimental-room-1');
-        const encounter = Game.prototype.getExperimentalEncounterState.call(this, room?.id);
-        if (!player || !room || !encounter) return null;
-        const round = encounter.npcLevel;
-        return { room, encounter, round, price: round * SPACE_BAR_ROUND_PRICE };
-    }
-
-    handleSpaceBarRoundIntent(player = Game.prototype.getHumanPlayer.call(this)) {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this, player);
-        if ((!this.coopPilots && (!this.isShopMenuOpen || this.activeSector0Shop !== 'SPACE_BAR')) || area?.interaction !== 'SPACE_BAR') return false;
-        const offer = Game.prototype.getSpaceBarRoundOffer.call(this, player);
-        if (!offer || player.scrap < offer.price) return false;
-        player.scrap -= offer.price;
-        offer.encounter.npcLevel++;
-        Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, offer.room.id);
-        Game.prototype.refreshSpaceBarMenu.call(this);
-        Game.prototype.saveExperimentalProfile.call(this, player);
-        return true;
-    }
-
     handleShipModificationIntent(upgradeId, player = Game.prototype.getHumanPlayer.call(this)) {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this, player);
-        if ((!this.coopPilots && (!this.isShopMenuOpen || this.activeSector0Shop !== 'SHIP_MODIFICATION'))
-            || area?.interaction !== 'SHIP_MODIFICATION' || !SHIP_MODIFICATION_IDS.includes(upgradeId)
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)
             || !Game.prototype.canPurchaseShipModification.call(this, player, upgradeId)
             || player.scrap < SHIP_MODIFICATION_PRICE) return false;
         player.scrap -= SHIP_MODIFICATION_PRICE;
@@ -1714,7 +1757,6 @@ export class Game {
         if (upgradeId === 'shieldRecharge') player.updateShieldRechargeDelay();
         if (upgradeId === 'hullProtection') player.increaseMaxHP();
         Game.prototype.saveExperimentalProfile.call(this, player);
-        Game.prototype.refreshShipModificationMenu.call(this);
         return true;
     }
 
@@ -1727,8 +1769,6 @@ export class Game {
     refreshShipModificationMenu() {
         if (typeof document === 'undefined') return;
         const player = Game.prototype.getHumanPlayer.call(this);
-        const balance = document.getElementById('ship-modification-balance');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
         document.querySelectorAll?.('[data-ship-modification]').forEach(button => {
             const canPurchase = Game.prototype.canPurchaseShipModification.call(
                 this, player, button.dataset.shipModification);
@@ -1736,18 +1776,6 @@ export class Game {
             if (price) price.textContent = SHIP_MODIFICATION_PRICE.toLocaleString('en-US');
             button.disabled = !canPurchase || player.scrap < SHIP_MODIFICATION_PRICE;
         });
-    }
-
-    refreshSpaceBarMenu() {
-        if (typeof document === 'undefined') return;
-        const player = Game.prototype.getHumanPlayer.call(this);
-        const offer = Game.prototype.getSpaceBarRoundOffer.call(this, player);
-        const balance = document.getElementById('space-bar-balance');
-        const price = document.getElementById('space-bar-round-price');
-        const button = document.getElementById('btn-buy-round');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
-        if (price) price.textContent = offer ? offer.price.toLocaleString('en-US') : '—';
-        if (button) button.disabled = !offer || player.scrap < offer.price;
     }
 
     resetMouseLockInput() {
@@ -2126,21 +2154,6 @@ export class Game {
     }
 
 
-    createSector9BBGEncounterState() {
-        return {
-            initialized: false,
-            completed: false,
-            victoryTransitionStarted: false,
-            memberIds: new Set(),
-            anchorIds: new Set(SECTOR_9_BBG_ENCOUNTER.anchors.map(anchor => anchor.id))
-        };
-    }
-
-    getExperimentalEnemyLevel(baseLevel) {
-        return Math.max(1, Math.floor(Number(baseLevel) || 1))
-            + (this.experimentalNewGamePlusCycle || 0) * EXPERIMENTAL_NEW_GAME_PLUS_LEVEL_STEP;
-    }
-
     isHumanPlayerEntity(entity) {
         return entity instanceof Player && !entity.isNPC && !entity.isDead && !entity.isEliminated;
     }
@@ -2161,112 +2174,79 @@ export class Game {
         return Boolean(room?.isPopulationEligible && room.ordinaryNPCsAllowed !== false);
     }
 
-    removeStaleOrdinaryExperimentalNPCsFromBlockedRooms() {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL) return 0;
-        let removed = 0;
-        for (const player of [...this.players]) {
-            if (!player?.isNPC || Game.prototype.isSector9BBGDefender.call(this, player)) continue;
-            if (Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, player.roomId)) continue;
-            Game.prototype.unindexExperimentalEntity.call(this, 'players', player);
-            const index = this.players.indexOf(player);
-            if (index !== -1) {
-                this.players.splice(index, 1);
-                removed++;
-            }
-        }
-        return removed;
-    }
-
-    getSector9BBGAnchorWorldPosition(anchor) {
-        return getSector9BBGAnchorWorldPosition(Game.prototype.getSector9BBGRoom.call(this), anchor);
-    }
-
     spawnSector9BBGEncounter() {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL) return false;
-        const state = this.sector9BBGEncounter || Game.prototype.createSector9BBGEncounterState.call(this);
-        this.sector9BBGEncounter = state;
-        if (state.initialized) return false;
+        if (this.gameState !== GAME_MODE.EXPERIMENTAL || this.coopViewActive) return false;
+        const state = this.sector9BBGEncounter;
+        if (state && (state.respawnAt === null || this.worldNow() < state.respawnAt)) return false;
         const room = Game.prototype.getSector9BBGRoom.call(this);
         if (!room) return false;
+        const anchors = SECTOR_9_BBG_ENCOUNTER.anchors.map(anchor => ({
+            anchor, position: getSector9BBGAnchorWorldPosition(room, anchor)
+        }));
+        const occupants = Game.prototype.getExperimentalAreaEntities.call(this, room.id, 'players');
+        const defenderRadius = 25;
+        // Restore the full formation together. A pilot on an anchor can delay
+        // restoration until it clears, with the original deadline still due.
+        if (anchors.some(({ position }) => !isExperimentalSpawnClear(room, position, defenderRadius)
+            || occupants.some(occupant => !occupant.isDead && !occupant.isEliminated
+                && Math.hypot(occupant.x - position.x, occupant.y - position.y) < occupant.radius + defenderRadius))) {
+            return false;
+        }
+
         const humanColor = this.players.find(player => !player.isNPC)?.color;
         let nextNpcId = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
-        for (const anchor of SECTOR_9_BBG_ENCOUNTER.anchors) {
-            const position = getSector9BBGAnchorWorldPosition(room, anchor);
-            if (!position) continue;
+        for (const { anchor, position } of anchors) {
             const npc = new Player(position.x, position.y, nextNpcId++, chooseOrdinaryNPCColor(humanColor));
             npc.isNPC = true;
-            npc.name = `BBG DEFENDER ${anchor.label || anchor.id}`;
+            npc.name = `BBG DEFENDER ${anchor.label}`;
             npc.roomId = room.id;
             npc.isSector9BBGEncounterNPC = true;
-            npc.sector9BBGEncounterId = SECTOR_9_BBG_ENCOUNTER.id;
             npc.sector9BBGAnchorId = anchor.id;
             npc.isFixedPositionNPC = true;
-            npc.playerOnlyDamageTarget = true;
             npc.noRespawn = true;
             npc.fixedAnchorX = position.x;
             npc.fixedAnchorY = position.y;
             npc.aggressionLevel = SECTOR_9_BBG_ENCOUNTER.npcAggressionLevel;
             npc.rollAccuracy();
-            if (typeof this.configurePlayerShields === 'function') this.configurePlayerShields(npc);
-            const npcLevel = Game.prototype.getExperimentalEnemyLevel.call(this, SECTOR_9_BBG_ENCOUNTER.baseNpcLevel);
-            npc.initializeNPCLevel(npcLevel, Math.random);
+            this.configurePlayerShields(npc);
+            npc.initializeNPCLevel(SECTOR_9_BBG_ENCOUNTER.baseNpcLevel, Math.random, SECTOR_9_BBG_ENCOUNTER.capsuleBudget);
             this.players.push(npc);
             Game.prototype.indexExperimentalEntity.call(this, 'players', npc);
-            state.memberIds.add(npc.id);
         }
-        state.initialized = true;
-        state.completed = false;
-        state.victoryTransitionStarted = false;
+        this.sector9BBGEncounter = { respawnAt: null };
         return true;
-    }
-
-    resetSector9BBGEncounterForCurrentWorld() {
-        for (const player of [...this.players]) {
-            if (!Game.prototype.isSector9BBGDefender.call(this, player)) continue;
-            Game.prototype.unindexExperimentalEntity.call(this, 'players', player);
-            const index = this.players.indexOf(player);
-            if (index !== -1) this.players.splice(index, 1);
-        }
-        this.sector9BBGEncounter = null;
-        return Game.prototype.spawnSector9BBGEncounter.call(this);
-    }
-
-    resolveDamageOwner(source) {
-        if (!source) return null;
-        if (source.owner && source.owner !== source) return Game.prototype.resolveDamageOwner.call(this, source.owner);
-        return source;
     }
 
     canDamagePlayerTarget(target, source) {
         const owner = Game.prototype.resolveCombatParticipant.call(this, source);
         if (this.coopPilots && owner && owner !== target && !owner.isNPC && !target.isNPC) return false;
         if (!Game.prototype.isSector9BBGDefender.call(this, target)) return true;
-        return Game.prototype.isHumanPlayerEntity.call(this, Game.prototype.resolveDamageOwner.call(this, source));
+        return Game.prototype.isHumanPlayerEntity.call(this, owner);
     }
 
-    checkSector9BBGEncounterCompletion() {
+    resolveSector9BBGDefenderDeath(defender) {
+        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !defender.isDead) return;
+        const index = this.players.indexOf(defender);
+        if (index < 0) return;
+        defender.isEliminated = true;
+        defender.respawnTimer = 0;
+        Game.prototype.unindexExperimentalEntity.call(this, 'players', defender);
+        this.players.splice(index, 1);
+
         const state = this.sector9BBGEncounter;
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !state?.initialized || state.victoryTransitionStarted) return false;
-        const remaining = this.players.some(player => Game.prototype.isSector9BBGDefender.call(this, player)
-            && !player.isDead && !player.isEliminated);
-        if (remaining) return false;
-        state.completed = true;
-        state.victoryTransitionStarted = true;
-        Game.prototype.beginSector9VictoryTransition.call(this);
-        return true;
-    }
+        if (state?.respawnAt !== null) return;
+        const roomId = defender.roomId;
+        const remaining = Game.prototype.getExperimentalAreaEntities.call(this, roomId, 'players')
+            .some(player => Game.prototype.isSector9BBGDefender.call(this, player));
+        if (remaining) return;
 
-    beginSector9VictoryTransition() {
-        this.victoryFadeTimer = 0;
-        this.victoryFadeActive = true;
-        this.victoryScreenActive = false;
-        this.victoryContinueConfirmationActive = false;
-        this.resetLockInputs();
-        this.mouse.clicked = false;
-        this.players.forEach(player => { player.shouldFire = false; player.clearAimLock?.(); });
-        this.audio?.stopGameplayMusic?.();
-        this.audio?.play?.('victory_sfx');
-        this.audio.startBGM?.('victory_music');
+        state.respawnAt = this.worldNow() + BBG_RESPAWN_MS;
+        const message = 'BBG defeated. Defenders return in five minutes.';
+        if (this.onCoopPresentationEvent) this.onCoopPresentationEvent({ type: 'bbg-defeated', roomId, message });
+        else if (Game.prototype.getHumanPlayer.call(this)?.roomId === roomId) {
+            Game.prototype.showExperimentalObjectiveMessage.call(this, message);
+        }
+        Game.prototype.playSpatialEvent.call(this, 'victory_sfx', defender.x, defender.y, roomId);
     }
 
     showVictoryScreen() {
@@ -2305,34 +2285,11 @@ export class Game {
         this.setInitialMenuFocus(document.getElementById('victory-screen'));
     }
 
-    confirmVictoryContinue() {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL) return false;
-        Game.prototype.hideVictoryScreen.call(this);
-        this.audio.stopBGM?.();
-        Game.prototype.resetSector9BBGEncounterForCurrentWorld.call(this);
-        const human = this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
-        if (human) {
-            const defenders = this.players.filter(player => Game.prototype.isSector9BBGDefender.call(this, player));
-            const unsafe = defenders.some(defender => Math.hypot(defender.x - human.x, defender.y - human.y) < defender.radius + human.radius + 80);
-            if (unsafe) {
-                const room = Game.prototype.getExperimentalRoom.call(this, human.roomId) || Game.prototype.getSector9BBGRoom.call(this);
-                const spawn = Game.prototype.findExperimentalSpawn.call(this, human.radius, this.players.filter(player => player !== human), room?.id);
-                Game.prototype.unindexExperimentalEntity.call(this, 'players', human);
-                human.x = spawn.x; human.y = spawn.y; human.roomId = room?.id || human.roomId;
-                Game.prototype.indexExperimentalEntity.call(this, 'players', human);
-            }
-        }
-        Game.prototype.beginGameplayMusic.call(this);
-        this.resetMouseLockInput();
-        return true;
-    }
-
     startExperimentalNewGamePlus() {
         const profile = Number.isInteger(this.selectedExperimentalProfileSlot)
             ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)
             : null;
         if (!profile) return false;
-        this.experimentalUnlockedShortcutIds = new Set();
         this.experimentalNewGamePlusCycle = Math.max(0, profile.newGamePlusCycle || 0) + 1;
         const updatedProfile = this.experimentalProfiles.updateProfile(this.selectedExperimentalProfileSlot, {
             ...profile,
@@ -2356,6 +2313,7 @@ export class Game {
             }
         }
         this.experimentalRooms = [];
+        this.coopRelevantAreaIds = null;
         this.experimentalDoors = [];
         this.experimentalRoomPopulations = new Map();
         this.experimentalEncounterStates = new Map();
@@ -2366,7 +2324,7 @@ export class Game {
         this.experimentalCameraState = null;
         this.experimentalSectorMessage = null;
         this.experimentalObjectiveMessage = null;
-        this.experimentalShortcutPromptedIds = new Set();
+        this.experimentalShortcutPrompts = new WeakMap();
         this.experimentalDialogueState = {
             completedSequenceIds: new Set(),
             activeSequenceId: null,
@@ -2383,12 +2341,12 @@ export class Game {
         }
     }
 
-    initializeExperimentalRooms() {
-        this.experimentalRooms = createExperimentalAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT);
-        this.experimentalDoors = createExperimentalDoors(this.experimentalRooms);
+    initializeExperimentalRooms(areas = createExperimentalOpenWorldAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT)) {
+        this.experimentalRooms = areas;
+        this.experimentalDoors = createExperimentalDoors(areas);
         Game.prototype.initializeExperimentalAreaIndexes.call(this);
         Game.prototype.initializeExperimentalEncounterStates.call(this);
-        this.experimentalRoomPopulations = new Map(this.experimentalRooms.filter(room => room.isPopulationEligible).map(room => [room.id, {
+        this.experimentalRoomPopulations = new Map(this.experimentalRooms.filter(room => room.population?.densitySource === 'ARENA_OPTIONS').map(room => [room.id, {
             density: Object.freeze({
                 asteroidLevel: this.asteroidDensityLevel,
                 debrisLevel: this.debrisDensityLevel,
@@ -2405,20 +2363,8 @@ export class Game {
 
     initializeExperimentalEncounterStates() {
         this.experimentalEncounterStates = new Map();
-        for (const room of (this.experimentalRooms || []).filter(area => area.roomNumber > 0
-            && area.roomNumber < SECTOR_9_BBG_ENCOUNTER.roomNumber && area.ordinaryNPCsAllowed !== false)) {
-            const hallway = this.experimentalRooms.find(area => area.roomNumber === 0
-                && area.connectedAreaIds?.includes(room.id)
-                && area.connectedAreaIds?.includes(`experimental-room-${room.roomNumber + 1}`));
-            const progressionDoor = hallway && this.experimentalDoors.find(door =>
-                door.roomIds.includes(room.id) && door.roomIds.includes(hallway.id));
-            this.experimentalEncounterStates.set(room.id, {
-                roomId: room.id, encounterCleared: false, doorUnlocked: false, populationSpawned: false,
-                npcLevel: room.npcLevel, specterCount: 0,
-                requiredPlayerKills: room.npcCount, playerCreditedKills: 0,
-                progressionDoorId: progressionDoor?.id || null,
-                progressionHallwayId: hallway?.id || null
-            });
+        for (const room of this.experimentalRooms) {
+            if (room.npcCount > 0) this.experimentalEncounterStates.set(room.id, { respawnDeadlines: [] });
         }
         return this.experimentalEncounterStates;
     }
@@ -2427,60 +2373,38 @@ export class Game {
         return this.experimentalEncounterStates?.get(roomId) || null;
     }
 
-    isExperimentalProgressionDoorLocked(door) {
-        if (!door) return false;
-        const encounter = [...(this.experimentalEncounterStates?.values() || [])]
-            .find(state => state.progressionDoorId === door.id);
-        return Boolean(encounter && !encounter.doorUnlocked);
+    isExperimentalShortcutDoorLocked(door, pilot) {
+        return Boolean(door.shortcutId && !pilot?.unlockedShortcutIds?.has(door.shortcutId));
     }
 
-    isExperimentalShortcutUnlocked(shortcutId) {
-        return Boolean(shortcutId && this.experimentalUnlockedShortcutIds?.has(shortcutId));
+    getExperimentalLockedShortcutDoors(pilot = Game.prototype.getHumanPlayer.call(this)) {
+        return (this.experimentalDoors || []).filter(door =>
+            Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, pilot));
     }
 
-    isExperimentalShortcutDoorLocked(door) {
-        return door?.shortcutRole === 'LOCKED_SOURCE'
-            && !Game.prototype.isExperimentalShortcutUnlocked.call(this, door.shortcutId);
-    }
+    updateExperimentalShortcutInteraction(pilot) {
+        if (this.coopViewActive || pilot.isDead || pilot.isEliminated || pilot.isNPC) return;
+        const area = Game.prototype.getExperimentalRoom.call(this, pilot.roomId);
+        const door = area?.roomNumber > 0 && (this.experimentalDoors || []).find(door =>
+            door.roomIds.includes(area.id)
+            && Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, pilot)
+            && Game.prototype.isExperimentalDoorAdjacent.call(this, pilot, door, EXPERIMENTAL_SHORTCUT_APPROACH_MARGIN));
+        this.experimentalShortcutPrompts ??= new WeakMap();
+        if (door?.shortcutRole !== 'LOCKED_SOURCE') this.experimentalShortcutPrompts.delete(pilot);
+        if (!door) return;
 
-    unlockExperimentalShortcut(shortcutId, player) {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !player || player.isNPC
-            || !Object.values(EXPERIMENTAL_SHORTCUT_ID).includes(shortcutId)
-            || Game.prototype.isExperimentalShortcutUnlocked.call(this, shortcutId)) return false;
-        this.experimentalUnlockedShortcutIds.add(shortcutId);
-        Game.prototype.saveExperimentalProfile.call(this, player);
-        this.experimentalObjectiveMessage = {
-            lines: ['Shortcut to Sector 1 opened.'],
-            remaining: EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION
-        };
-        return true;
-    }
-
-    updateExperimentalShortcutInteractions(player) {
-        if (!player || player.isNPC || player.isDead) return false;
-        let changed = false;
-        const adjacentLockedIds = new Set();
-        for (const door of this.experimentalDoors || []) {
-            if (!door.shortcutId || !door.roomIds.includes(player.roomId)
-                || !Game.prototype.isExperimentalDoorAdjacent.call(this, player, door, 80)) continue;
-            if (door.shortcutRole === 'UNLOCKING_DESTINATION') {
-                changed = Game.prototype.unlockExperimentalShortcut.call(this, door.shortcutId, player) || changed;
-            } else if (Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)) {
-                adjacentLockedIds.add(door.shortcutId);
-                if (!this.experimentalShortcutPromptedIds?.has(door.shortcutId)) {
-                    this.experimentalShortcutPromptedIds ||= new Set();
-                    this.experimentalShortcutPromptedIds.add(door.shortcutId);
-                    this.experimentalObjectiveMessage = {
-                        lines: [door.sourceMessage],
-                        remaining: EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION
-                    };
-                }
-            }
+        let message;
+        if (door.shortcutRole === 'UNLOCKING_DESTINATION') {
+            pilot.unlockedShortcutIds.add(door.shortcutId);
+            Game.prototype.saveExperimentalProfile.call(this, pilot);
+            message = 'Shortcut to Sector 1 opened.';
+        } else {
+            if (this.experimentalShortcutPrompts.get(pilot) === door.shortcutId) return;
+            this.experimentalShortcutPrompts.set(pilot, door.shortcutId);
+            message = door.sourceMessage;
         }
-        for (const shortcutId of this.experimentalShortcutPromptedIds || []) {
-            if (!adjacentLockedIds.has(shortcutId)) this.experimentalShortcutPromptedIds.delete(shortcutId);
-        }
-        return changed;
+        if (this.onCoopPresentationEvent) this.onCoopPresentationEvent({ type: 'shortcut', pilot: pilot.id, message });
+        else Game.prototype.showExperimentalObjectiveMessage.call(this, message);
     }
 
     getWorldRules() {
@@ -2546,6 +2470,7 @@ export class Game {
         if (entity instanceof Player && !entity.isNPC) {
             for (const door of this.experimentalDoors || []) {
                 if (!door.roomIds.includes(entity.roomId)
+                    || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, entity)
                     || !Game.prototype.isExperimentalDoorAdjacent.call(this, entity, door)) continue;
                 const adjacentId = door.roomIds.find(roomId => roomId !== entity.roomId);
                 candidates.push(...Game.prototype.getExperimentalAreaEntities.call(this, adjacentId, kind));
@@ -2581,6 +2506,7 @@ export class Game {
 
     hasHumanInExperimentalArea(roomId) {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL) return true;
+        if (this.coopViewActive && this.coopRelevantAreaIds) return this.coopRelevantAreaIds.has(roomId);
         const indexed = this.experimentalAreaIndexes?.has(roomId)
             ? Game.prototype.getExperimentalAreaEntities.call(this, roomId, 'players')
             : (this.players || []).filter(player => player.roomId === roomId);
@@ -2775,16 +2701,11 @@ export class Game {
         return projectile;
     }
 
-    findExperimentalSpawn(radius = 40, occupants = this.players, roomId = null) {
+    findExperimentalSpawn(radius = 40, occupants = this.players, roomId = null, options = {}) {
         const room = Game.prototype.getExperimentalRoom.call(this, roomId) || this.experimentalRooms[0];
         if (!room) return { x: DESIGN_WIDTH / 2, y: DESIGN_HEIGHT / 2 };
-        const region = room.spawnRegion;
-        const isOutsideExclusions = point => (room.spawnExclusionRegions || []).every(exclusion =>
-            point.x + radius < exclusion.left || point.x - radius > exclusion.right
-            || point.y + radius < exclusion.top || point.y - radius > exclusion.bottom);
-        const isValid = point => isOutsideExclusions(point) && room.walls.every(wall => !circleThickSegmentContact(
-            { ...point, radius }, wall, room.wallCollisionThickness
-        )) && occupants.every(player => player.isDead
+        const region = options.region ?? room.spawnRegion;
+        const isValid = point => isExperimentalSpawnClear(room, point, radius) && occupants.every(player => player.isDead
             || Math.hypot(player.x - point.x, player.y - point.y) > player.radius + radius + 120);
         for (let attempt = 0; attempt < 40; attempt++) {
             const point = {
@@ -2802,12 +2723,11 @@ export class Game {
             };
             if (isValid(point)) return point;
         }
-        return { x: region.left + radius, y: region.top + radius };
+        return options.requireValid ? null : { x: region.left + radius, y: region.top + radius };
     }
 
     setupExperimentalPopulations() {
         const room = this.experimentalRooms[0];
-        const placedPlayers = [];
         this.players = this.players.filter(player => !player.isNPC);
         this.players.forEach(player => {
             const spawn = {
@@ -2817,69 +2737,52 @@ export class Game {
             player.x = spawn.x;
             player.y = spawn.y;
             player.roomId = room.id;
-            player.experimentalLastCombatRoomId = room.id;
             Game.prototype.indexExperimentalEntity.call(this, 'players', player);
-            placedPlayers.push(player);
         });
-        for (const npcRoom of this.experimentalRooms.filter(area => Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, area))) {
-            Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, npcRoom.id, placedPlayers);
+        for (const roomId of this.experimentalEncounterStates.keys()) {
+            Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, roomId);
         }
-        Game.prototype.removeStaleOrdinaryExperimentalNPCsFromBlockedRooms.call(this);
+        Game.prototype.spawnSector9BBGEncounter.call(this);
         this.asteroids = [];
         this.hazards = [];
-        for (const populationRoom of this.experimentalRooms.filter(area => area.isPopulationEligible)) {
-            const targets = this.experimentalRoomPopulations?.get(populationRoom.id)?.desired
-                || getExperimentalRoomPopulationTargets(populationRoom.roomNumber,
-                    this.asteroidDensityLevel, this.debrisDensityLevel, this.satelliteDensityLevel);
-            const clusters = Game.prototype.getRpgAsteroidClusters.call(this, populationRoom.id);
+        for (const [roomId, { desired: targets }] of this.experimentalRoomPopulations) {
+            const clusters = Game.prototype.getRpgAsteroidClusters.call(this, roomId);
             for (let index = 0; index < targets.asteroids; index++) {
-                this.spawnRpgLargeAsteroid(clusters[index % clusters.length].id, populationRoom.id);
+                this.spawnRpgLargeAsteroid(clusters[index % clusters.length].id, roomId);
             }
-            for (let index = 0; index < targets.satellites; index++) this.spawnSatellite(populationRoom.id);
+            for (let index = 0; index < targets.satellites; index++) this.spawnSatellite(roomId);
         }
     }
 
-    spawnOrdinaryExperimentalRoomNPCs(roomId, placedPlayers = this.players, spawnCount = null, subtype = null) {
+    spawnOrdinaryExperimentalRoomNPCs(roomId, requestedCount) {
         const room = Game.prototype.getExperimentalRoom.call(this, roomId);
-        if (!room || !Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, room)
-            || room.roomNumber >= SECTOR_9_BBG_ENCOUNTER.roomNumber) return [];
-        const encounter = Game.prototype.getExperimentalEncounterState.call(this, room.id);
-        const ordinaryCount = spawnCount === null ? (encounter?.npcLevel ?? room.npcLevel) : Math.max(0, spawnCount);
-        const specterCount = spawnCount === null ? (encounter?.specterCount || 0)
-            : (subtype === 'SPECTER' ? ordinaryCount : 0);
-        const spawnTypes = [
-            ...Array(subtype === 'SPECTER' ? 0 : ordinaryCount).fill('ORDINARY'),
-            ...Array(specterCount).fill('SPECTER')
-        ];
+        if (!room?.npcCount || !Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, room)) return 0;
+        const occupants = Game.prototype.getExperimentalAreaEntities.call(this, roomId, 'players');
+        const livingCount = occupants.filter(player =>
+            Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player, roomId)).length;
+        const count = Math.min(requestedCount ?? room.npcCount, room.npcCount - livingCount);
         let nextNpcId = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
-        const spawned = [];
         const humanColor = this.players.find(player => !player.isNPC)?.color;
-        for (let index = 0; index < spawnTypes.length; index++) {
-            const isSpecter = spawnTypes[index] === 'SPECTER';
-            const spawn = Game.prototype.findExperimentalSpawn.call(this, 25, placedPlayers, room.id);
+        let spawned = 0;
+        for (; spawned < count; spawned++) {
+            const spawn = Game.prototype.findExperimentalSpawn.call(this, 25, occupants, room.id, { requireValid: true });
+            if (!spawn) break;
             const npc = new Player(spawn.x, spawn.y, nextNpcId++, chooseOrdinaryNPCColor(humanColor));
             npc.isNPC = true;
-            npc.name = isSpecter ? `SPECTER ${index + 1}` : `ROOM ${room.roomNumber} BOT ${index + 1}`;
+            npc.name = `ROOM ${room.roomNumber} BOT ${spawned + 1}`;
             npc.roomId = room.id;
             npc.isOrdinaryExperimentalNPC = true;
-            npc.isExperimentalFleeingNPC = isSpecter;
-            if (isSpecter) npc.configureSpecterLifetime();
             npc.noRespawn = true;
-            if (typeof this.configurePlayerShields === 'function') this.configurePlayerShields(npc);
+            this.configurePlayerShields(npc);
             if (this.botAggressionLevel > 0) {
                 npc.aggressionLevel = this.botAggressionLevel;
                 npc.rollAccuracy();
             } else npc.rollAggression();
-            const npcLevel = isSpecter
-                ? 1
-                : Math.max(1, Math.floor(Number(encounter?.npcLevel ?? room.npcLevel) || 1));
-            npc.initializeNPCLevel(npcLevel, Math.random);
+            npc.initializeNPCLevel(room.npcLevel, Math.random);
             this.players.push(npc);
+            occupants.push(npc);
             Game.prototype.indexExperimentalEntity.call(this, 'players', npc);
-            if (placedPlayers !== this.players) placedPlayers.push(npc);
-            spawned.push(npc);
         }
-        if (encounter) encounter.populationSpawned = true;
         return spawned;
     }
 
@@ -2929,20 +2832,10 @@ export class Game {
         return spawned;
     }
 
-    reconcileExperimentalNPCColorConflicts(human) {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !human || human.isNPC) return 0;
-        let reassigned = 0;
-        for (const npc of this.players) {
-            if (!npc?.isNPC || npc.isDead || npc.isEliminated || npc.color !== human.color) continue;
-            npc.color = chooseOrdinaryNPCColor(human.color);
-            reassigned++;
-        }
-        return reassigned;
-    }
-
     isLivingOrdinaryExperimentalRoomEnemy(player, roomId = player?.roomId) {
         return this.gameState === GAME_MODE.EXPERIMENTAL && player instanceof Player && player.isNPC
-            && player.isOrdinaryExperimentalNPC === true && !player.isSpecter && player.roomId === roomId
+            && player.isOrdinaryExperimentalNPC === true && !player.isSpecter && !player.isSector9BBGEncounterNPC
+            && player.entityType !== SPRAAK_ENTITY_TYPE && player.roomId === roomId
             && !player.isDead && !player.isEliminated;
     }
 
@@ -2955,33 +2848,38 @@ export class Game {
     }
 
     resolveExperimentalOrdinaryNPCDeath(deadNPC) {
-        if (!deadNPC?.isOrdinaryExperimentalNPC || this.gameState !== GAME_MODE.EXPERIMENTAL) return false;
-        const roomId = deadNPC.roomId;
+        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !deadNPC?.isOrdinaryExperimentalNPC || !deadNPC.isDead) return false;
+        const index = this.players.indexOf(deadNPC);
+        if (index < 0) return false;
         Game.prototype.unindexExperimentalEntity.call(this, 'players', deadNPC);
-        const deadIndex = this.players.indexOf(deadNPC);
-        if (deadIndex !== -1) this.players.splice(deadIndex, 1);
-        if (!deadNPC.isSpecter) {
-            Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, roomId);
+        this.players.splice(index, 1);
+        if (!deadNPC.isSpecter && !deadNPC.isSector9BBGEncounterNPC && deadNPC.entityType !== SPRAAK_ENTITY_TYPE) {
+            const encounter = Game.prototype.getExperimentalEncounterState.call(this, deadNPC.roomId);
+            encounter?.respawnDeadlines.push(this.worldNow() + ORDINARY_NPC_RESPAWN_MS);
         }
         return true;
     }
 
-    reconcileExperimentalOrdinaryNPCPopulation(roomId) {
-        const room = Game.prototype.getExperimentalRoom.call(this, roomId);
-        const encounter = Game.prototype.getExperimentalEncounterState.call(this, roomId);
-        if (!room || !encounter) return 0;
-        const livingNPCs = this.players.filter(player =>
-            Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player, roomId)
-        );
-        const targetLevel = Math.max(1, Math.floor(Number(encounter.npcLevel) || 1));
-        for (const npc of livingNPCs) {
-            if (npc.level === targetLevel) continue;
-            npc.resetLevelProgress();
-            npc.initializeNPCLevel(targetLevel, Math.random);
+    reconcileExperimentalWorldRespawns() {
+        Game.prototype.reconcileExperimentalNPCRespawns.call(this);
+        if (this.sector9BBGEncounter?.respawnAt != null) Game.prototype.spawnSector9BBGEncounter.call(this);
+    }
+
+    reconcileExperimentalNPCRespawns() {
+        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !this.experimentalEncounterStates?.size) return;
+        const now = this.worldNow();
+        for (const [roomId, { respawnDeadlines }] of this.experimentalEncounterStates) {
+            if (!respawnDeadlines.length || now < respawnDeadlines[0]) continue;
+            const room = Game.prototype.getExperimentalRoom.call(this, roomId);
+            const livingCount = Game.prototype.getExperimentalAreaEntities.call(this, roomId, 'players')
+                .filter(player => Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player, roomId)).length;
+            const due = respawnDeadlines.filter(deadline => deadline <= now).length;
+            const vacancies = Math.max(0, room.npcCount - livingCount);
+            const requested = Math.min(due, vacancies);
+            const spawned = requested ? Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, roomId, requested) : 0;
+            // Keep expired deadlines for blocked spawn locations, and discard dues that would exceed the target.
+            respawnDeadlines.splice(0, spawned + due - requested);
         }
-        const missing = Math.max(0, targetLevel - livingNPCs.length);
-        if (missing) this.spawnOrdinaryExperimentalRoomNPCs(roomId, this.players, missing, 'ORDINARY');
-        return missing;
     }
 
     removeExpiredSpecters() {
@@ -2995,18 +2893,6 @@ export class Game {
             removed++;
         }
         return removed;
-    }
-
-    resetExperimentalRoomEncounter(roomId) {
-        const encounter = Game.prototype.getExperimentalEncounterState.call(this, roomId);
-        if (!encounter) return [];
-        for (const npc of [...this.players]) {
-            if (!npc?.isOrdinaryExperimentalNPC || npc.roomId !== roomId) continue;
-            Game.prototype.unindexExperimentalEntity.call(this, 'players', npc);
-            this.players.splice(this.players.indexOf(npc), 1);
-        }
-        encounter.populationSpawned = false;
-        return Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, roomId, this.players);
     }
 
     getExperimentalRoomPopulation(roomId) {
@@ -3195,10 +3081,7 @@ export class Game {
                 this.selectedExperimentalProfileSlot,
                 {
                     ...player.getPersistentProgressionSnapshot(),
-                    encounterLevel: Game.prototype.getExperimentalEncounterState.call(
-                        this, player.experimentalLastCombatRoomId || 'experimental-room-1')?.npcLevel || 1,
-                    newGamePlusCycle: this.experimentalNewGamePlusCycle || 0,
-                    unlockedShortcutIds: [...(this.experimentalUnlockedShortcutIds || [])]
+                    newGamePlusCycle: this.experimentalNewGamePlusCycle || 0
                 }
             );
             return true;
@@ -3210,13 +3093,12 @@ export class Game {
     }
 
     setupExperimentalMatch() {
-        // Reuse the shared Solo human contract; room-configured NPCs are added below.
-        this.spawnPlayers(GAME_MODE.SOLO, 2);
+        this.spawnPlayers(GAME_MODE.SOLO, 1);
         this.gameState = GAME_MODE.EXPERIMENTAL;
     }
 
     initializeExperimentalWorldState() {
-        // World/run state is rebuilt independently from the retained human's profile progression.
+        // Match startup creates one world independently of saved player progression.
         Game.prototype.clearExperimentalState.call(this);
         this.players = (this.players || []).filter(player => !player.isNPC);
         this.asteroids = [];
@@ -3228,24 +3110,7 @@ export class Game {
         Game.prototype.setupExperimentalPopulations.call(this);
         const startingRoom = this.experimentalRooms.find(area => area.roomNumber === 1) || this.experimentalRooms[0];
         Game.prototype.showExperimentalSectorMessage.call(this, startingRoom?.roomNumber || 1);
-        Game.prototype.showExperimentalObjectiveMessage.call(this);
     }
-
-    resetExperimentalWorldLoop(player) {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !player || player.isNPC) return false;
-        const encounterLevels = new Map([...(this.experimentalEncounterStates || [])]
-            .map(([roomId, encounter]) => [roomId, encounter.npcLevel]));
-        Game.prototype.initializeExperimentalWorldState.call(this);
-        for (const [roomId, npcLevel] of encounterLevels) {
-            const encounter = Game.prototype.getExperimentalEncounterState.call(this, roomId);
-            if (!encounter) continue;
-            encounter.npcLevel = Math.max(1, Math.floor(Number(npcLevel) || 1));
-            Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, roomId);
-        }
-        player.experimentalWorldResetPending = false;
-        return true;
-    }
-
 
     showExperimentalSectorMessage(roomNumber) {
         const normalizedRoomNumber = Math.max(1, Math.floor(Number(roomNumber) || 1));
@@ -3257,13 +3122,13 @@ export class Game {
 
     showExperimentalHallwayMessage() {
         this.experimentalSectorMessage = {
-            text: 'Sector 0',
+            text: 'Hallway',
             remaining: EXPERIMENTAL_SECTOR_MESSAGE_DURATION
         };
     }
 
-    showExperimentalObjectiveMessage() {
-        this.experimentalObjectiveMessage = null;
+    showExperimentalObjectiveMessage(text) {
+        this.experimentalObjectiveMessage = { lines: [text], remaining: EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION };
     }
 
     updateExperimentalMessages(dt) {
@@ -3277,28 +3142,20 @@ export class Game {
 
     drawExperimentalMessages(ctx) {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL) return;
-        const round = Game.prototype.getSpaceBarRoundOffer.call(this)?.round;
-        for (const area of (this.experimentalRooms || []).filter(candidate => candidate.displayText)) {
+        if (this.getHumanPlayer()?.roomId === ADVENTURE_SHOP.roomId) {
             ctx.save();
-            this.camera.apply(ctx, (area.bounds.left + area.bounds.right) / 2, (area.bounds.top + area.bounds.bottom) / 2);
+            this.camera.apply(ctx, ADVENTURE_SHOP.x, ADVENTURE_SHOP.y);
+            ctx.strokeStyle = 'rgba(0, 255, 255, 0.55)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, ADVENTURE_SHOP.radius, 0, Math.PI * 2);
+            ctx.stroke();
             ctx.textAlign = 'center';
-            if (area.interaction === 'SPACE_BAR' && round != null) {
-                ctx.save();
-                ctx.textBaseline = 'middle';
-                ctx.fillStyle = 'rgba(0, 255, 255, 0.13)';
-                ctx.font = 'bold 240px Orbitron';
-                ctx.fillText(String(round), 0, 8);
-                ctx.restore();
-            }
             ctx.fillStyle = '#00ffff';
             ctx.shadowColor = '#000';
             ctx.shadowBlur = 12;
             ctx.font = 'bold 34px Orbitron';
-            ctx.fillText(area.displayText, 0, 0);
-            if (area.detailText) {
-                ctx.font = 'bold 20px Orbitron';
-                ctx.fillText(area.detailText, 0, 38);
-            }
+            ctx.fillText('Shop', 0, -ADVENTURE_SHOP.radius - 24);
             ctx.restore();
         }
         ctx.save();
@@ -3342,45 +3199,39 @@ export class Game {
         return overlapLeft <= overlapRight && overlapTop <= overlapBottom ? 0 : Infinity;
     }
 
+    getExperimentalPilotAreaIds(pilot) {
+        const area = Game.prototype.getExperimentalRoom.call(this, pilot?.roomId);
+        if (!area) return new Set();
+        const areaIds = new Set([area.id]);
+        if (pilot.isDead || pilot.isEliminated) return areaIds;
+        for (const door of this.experimentalDoors || []) {
+            if (!door.roomIds.includes(area.id)
+                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, pilot)) continue;
+            const neighborId = door.roomIds.find(id => id !== area.id);
+            const neighbor = Game.prototype.getExperimentalRoom.call(this, neighborId);
+            if (!neighbor) continue;
+            const nearby = area.roomNumber === 0
+                ? Game.prototype.getExperimentalHallwayDepthFromArea.call(this, pilot, area, neighbor)
+                    <= EXPERIMENTAL_HALLWAY_ACTIVITY_DEPTH
+                : Game.prototype.isExperimentalDoorAdjacent.call(this, pilot, door);
+            if (nearby) areaIds.add(neighborId);
+        }
+        return areaIds;
+    }
+
     getExperimentalActiveAreaIds() {
-        if (this.coopPilots) {
-            const active = new Set();
-            for (const pilot of this.players.filter(player => !player.isNPC)) {
-                const area = Game.prototype.getExperimentalRoom.call(this, pilot.roomId);
-                if (!area) continue;
-                active.add(area.id);
-                for (const connectedId of area.connectedAreaIds || []) {
-                    const neighbor = Game.prototype.getExperimentalRoom.call(this, connectedId);
-                    if (area.roomNumber === 0 && neighbor?.roomNumber > 0
-                        && Game.prototype.getExperimentalHallwayDepthFromArea.call(this, pilot, area, neighbor)
-                            <= EXPERIMENTAL_HALLWAY_ACTIVITY_DEPTH) active.add(connectedId);
-                }
-            }
-            return active;
-        }
-        const currentArea = Game.prototype.getExperimentalRenderArea.call(this);
-        if (!currentArea) return new Set();
-
-        const active = new Set([currentArea.id]);
-        if (currentArea.roomNumber !== 0) return active;
-
-        const localPlayer = this.coopViewActive ? this.players[0]
-            : this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
-        if (!localPlayer) return active;
-
-        for (const connectedId of currentArea.connectedAreaIds || []) {
-            const connectedArea = Game.prototype.getExperimentalRoom.call(this, connectedId);
-            if (!connectedArea || connectedArea.roomNumber <= 0) continue;
-
-            const depth = Game.prototype.getExperimentalHallwayDepthFromArea.call(
-                this,
-                localPlayer,
-                currentArea,
-                connectedArea
-            );
-            if (depth <= EXPERIMENTAL_HALLWAY_ACTIVITY_DEPTH) active.add(connectedArea.id);
+        if (this.coopViewActive && this.coopRelevantAreaIds) return this.coopRelevantAreaIds;
+        if (!this.coopPilots) {
+            const pilot = this.coopViewActive ? this.players[0]
+                : this.players.find(player => !player.isNPC && !player.isDead && !player.isEliminated);
+            return Game.prototype.getExperimentalPilotAreaIds.call(this, pilot);
         }
 
+        const active = new Set();
+        for (const pilot of this.players) {
+            if (pilot.isNPC || pilot.isDead || pilot.isEliminated) continue;
+            for (const areaId of Game.prototype.getExperimentalPilotAreaIds.call(this, pilot)) active.add(areaId);
+        }
         return active;
     }
 
@@ -3445,7 +3296,6 @@ export class Game {
 
     startExperimentalMode(profile = null) {
         this.experimentalNewGamePlusCycle = Math.max(0, profile?.newGamePlusCycle || 0);
-        this.experimentalUnlockedShortcutIds = new Set(profile?.unlockedShortcutIds || []);
         if (!this.headless) {
             this.closePauseMenu();
             this.hideArcadeGameOver();
@@ -3466,13 +3316,6 @@ export class Game {
         if (profile) human.applyPersistentProgression(profile);
         human.resetTransientLifeState();
         this.initializeExperimentalWorldState();
-        if (profile?.encounterLevel) {
-            const encounter = Game.prototype.getExperimentalEncounterState.call(this, 'experimental-room-1');
-            if (encounter) {
-                encounter.npcLevel = Math.max(1, Math.floor(profile.encounterLevel));
-                Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, 'experimental-room-1');
-            }
-        }
         if (!this.headless) document.getElementById('menu-overlay').classList.add('hidden');
         this.experimentalCameraState = { previousZoom: this.camera.zoom };
         this.camera.zoom = DEFAULT_GAMEPLAY_ZOOM;
@@ -3542,6 +3385,8 @@ export class Game {
     }
 
     returnToMenu() {
+        this.closeAdventureShop();
+        document.getElementById('btn-adventure-shop-open').hidden = true;
         this.resetLockInputs();
         this.activeModal = null;
         this.focusBeforeModal = null;
@@ -3890,6 +3735,7 @@ export class Game {
         const dt = Math.min((time - this.lastTime) / 1000, 0.1);
         this.lastTime = time;
         if (this.coopViewActive) {
+            this.updateAdventureShop(dt);
             this.updateExperimentalMessages(dt);
             this.updateCombatMusic(dt);
             this.drawCoopFrame(time);
@@ -3899,7 +3745,7 @@ export class Game {
 
         this.updateGamepadVisibilityDetection();
         this.updateStartButton();
-        if (this.gameState === GAME_MODE.EXPERIMENTAL && !this.canAcceptGameplayInput()) {
+        if (this.gameState === GAME_MODE.EXPERIMENTAL && !this.isShopMenuOpen && !this.canAcceptGameplayInput()) {
             const gamepads = this.getGamepads();
             for (const player of this.players) {
                 if (player.isNPC) continue;
@@ -3911,7 +3757,7 @@ export class Game {
         if (this.gameState === 'SPLASH') {
             this.updateSplash(dt);
         } else if (this.isShopMenuOpen) {
-            this.updateMenuNavigation(dt);
+            this.update(dt);
         } else if (this.victoryScreenActive || this.victoryContinueConfirmationActive) {
             this.updateMenuNavigation(dt);
         } else if (this.activeModal === 'quit') {
@@ -3929,6 +3775,7 @@ export class Game {
         } else {
             this.updateMenuNavigation(dt);
         }
+        if (this.gameState === GAME_MODE.EXPERIMENTAL) this.updateAdventureShop(dt);
         this.draw();
 
         requestAnimationFrame((t) => this.loop(t));
@@ -3964,7 +3811,7 @@ export class Game {
 
     // Gamepad Start button (button index 9) acts like Escape: toggles the floating pause menu
     updateStartButton() {
-        if (this.activeModal || !this.isInGameplayState()) {
+        if (this.isShopMenuOpen || this.activeModal || !this.isInGameplayState()) {
             this.startBtnWasPressed = false;
             return;
         }
@@ -4018,7 +3865,7 @@ export class Game {
         this.returnToMenu();
     }
 
-    updateMenuNavigation(dt) {
+    updateMenuNavigation(dt, shopConfirmPressed = false) {
         if (this.titleInputLockTimer > 0) return; 
 
         // Update gamepad connection statuses in visible menus
@@ -4032,13 +3879,15 @@ export class Game {
 
         if (this.menuCooldown > 0) {
             this.menuCooldown -= dt;
-            return;
+            if (!shopConfirmPressed) return;
         }
 
         // Determine the topmost active menu container. Modal and Game Over
         // layers live outside the normal menu overlay but share this contract.
         let activeMenu = null;
-        const potentialContainers = this.victoryContinueConfirmationActive
+        const potentialContainers = this.isShopMenuOpen
+            ? ['adventure-shop-menu']
+            : this.victoryContinueConfirmationActive
             ? ['victory-continue-confirmation']
             : this.victoryScreenActive
                 ? ['victory-screen']
@@ -4092,7 +3941,7 @@ export class Game {
         const right = gp.buttons[15].pressed || ix > 0.5;
 
         const direction = up ? 'up' : down ? 'down' : left ? 'left' : right ? 'right' : null;
-        const current = activeMenu.querySelector('.focused') || buttons[this.menuIndex] || buttons[0];
+        const current = buttons.find(button => button.classList.contains('focused')) || buttons[this.menuIndex] || buttons[0];
         const target = direction ? this.findSpatialMenuTarget(current, buttons, direction) : current;
         const changed = target !== current;
         this.menuIndex = Math.max(0, buttons.indexOf(target));
@@ -4104,10 +3953,11 @@ export class Game {
                 if (i === this.menuIndex) btn.classList.add('focused');
                 else btn.classList.remove('focused');
             });
+            if (this.isShopMenuOpen) target.focus();
         }
 
         // Selection (A / Button 0)
-        if (gp.buttons[0].pressed) {
+        if (this.isShopMenuOpen ? shopConfirmPressed : gp.buttons[0].pressed) {
             const selectedBtn = buttons[this.menuIndex];
             if (selectedBtn) {
                 selectedBtn.click();
@@ -4199,6 +4049,7 @@ export class Game {
         }
         if (this.victoryScreenActive) return;
         if (this.gameState === GAME_MODE.EXPERIMENTAL) {
+            Game.prototype.reconcileExperimentalWorldRespawns.call(this);
             this.updateExperimentalMessages(dt);
             this.updateExperimentalDialogue(dt);
         }
@@ -4230,15 +4081,15 @@ export class Game {
                 player.previousX = player.x;
                 player.previousY = player.y;
                 if (this.coopPilots && !player.isNPC) {
-                    const input = this.coopInputs.get(-player.id);
-                    const actions = input?.actions || [];
-                    for (const { value: action, aim, distance } of actions) {
+                    const received = this.coopInputs.get(-player.id);
+                    const input = received?.shopOpen ? null : received;
+                    if (received?.shopOpen) player.clearAimLock();
+                    for (const { value: action, aim, distance } of received?.actions || []) {
                         const [kind, product] = action.split(':');
-                        if (kind === 'weapon') this.handleSector0ShopWeaponIntent(product, player);
-                        if (kind === 'select') this.handleSector0ShopSelectionIntent(product, player);
-                        if (kind === 'utility') this.handleUtilityShopIntent(product, player);
-                        if (kind === 'modify') this.handleShipModificationIntent(product, player);
-                        if (kind === 'round') this.handleSpaceBarRoundIntent(player);
+                        if (['weapon', 'select', 'utility', 'modify'].includes(kind)) {
+                            this.handleAdventureShopAction(kind, product, player);
+                        }
+                        if (!input) continue;
                         if (kind === 'ability') this.activateUtilityIntent(player, product);
                         if (action === 'reload') this.handleManualReload(player.id);
                         if (action === 'unlock') player.clearAimLock();
@@ -4249,6 +4100,7 @@ export class Game {
                             if (target) player.beginAimLock(target);
                         }
                     }
+                    const actions = input?.actions || [];
                     if (input?.controller) {
                         if (player.updateControllerAimLockTrigger(input.trigger,
                             CONTROLLER_LOCK_ACQUIRE_THRESHOLD, CONTROLLER_LOCK_RELEASE_THRESHOLD)) {
@@ -4267,6 +4119,10 @@ export class Game {
                     Game.prototype.applyBeamHookConstraint.call(this, player);
                     if (missileIntent) this.handleMissileFire(player.id);
                     if (input?.fire || actions.some(action => action.value === 'fire-press')) this.handleFire(player.id);
+                } else if (this.isShopMenuOpen && !player.isNPC) {
+                    this.updateGamepadUtilityIntents(player, this.getAssignedGamepad(player, gamepads));
+                    this.updateHeldUtilityIntents(player);
+                    player.update(dt, { worldRules, pilotIntent: {} });
                 } else if (player.id <= 2 && !player.isNPC) {
                     const oldPrestigeLevel = player.prestigeLevel;
                     const inputCamera = player.id === 1 ? this.getPlayerOneCamera() : this.camera;
@@ -4410,10 +4266,6 @@ export class Game {
             } else if (player.respawnTimer > 0) {
                 player.respawnTimer -= dt;
                 if (player.respawnTimer <= 0) {
-                    if (this.gameState === GAME_MODE.EXPERIMENTAL
-                        && !player.isNPC && player.experimentalWorldResetPending) {
-                        Game.prototype.resetExperimentalWorldLoop.call(this, player);
-                    }
                     this.respawnPlayer(player);
                 }
             }
@@ -4429,7 +4281,7 @@ export class Game {
         if (worldRules.usesRooms) {
             this.players
                 .filter(player => !player.isDead && !player.isFixedPositionNPC
-                    && !player.isTranslationLocked() && !player.isIntangible())
+                    && !player.isTranslationLocked() && (!player.isNPC || !player.isIntangible()))
                 .forEach(player => {
                     const collided = this.resolveExperimentalSlide(player);
                     if (!collided || !player.isExperimentalFleeingNPC) return;
@@ -4548,15 +4400,16 @@ export class Game {
         this.checkCollisions({
             projectiles: simulationProjectiles,
             asteroids: simulationAsteroids,
-            hazards: simulationHazards
+            hazards: simulationHazards,
+            areaIds: activeExperimentalAreaIds
         });
 
         if (worldRules.usesRooms) {
-            this.players.filter(player => !player.isDead && !player.isNPC)
-                .forEach(player => {
-                    Game.prototype.updateExperimentalShortcutInteractions.call(this, player);
-                    this.resolveExperimentalPlayerRoomMembership(player);
-                });
+            for (const pilot of this.players) {
+                if (pilot.isDead || pilot.isEliminated || pilot.isNPC) continue;
+                Game.prototype.updateExperimentalShortcutInteraction.call(this, pilot);
+                this.resolveExperimentalPlayerRoomMembership(pilot);
+            }
         }
 
         this.reconcileArcadeNPCs();
@@ -4608,6 +4461,7 @@ export class Game {
             if (!selectedRoom) continue;
             const selectedWalls = [...selectedRoom.walls];
             for (const door of connectedDoors) {
+                if (!door.sharedWallIds?.length) continue;
                 const owner = this.experimentalRooms.find(candidate => candidate.walls.some(wall => door.sharedWallIds.includes(wall.id)));
                 if (owner) selectedWalls.push(...owner.walls.filter(wall => door.sharedWallIds.includes(wall.id)));
             }
@@ -4619,9 +4473,7 @@ export class Game {
         }
         for (const door of connectedDoors) {
             if (door.blockedCategories.includes(category)
-                || (category === EXPERIMENTAL_COLLISION_CATEGORY.HUMAN_PLAYER
-                    && (Game.prototype.isExperimentalProgressionDoorLocked.call(this, door)
-                        || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)))) walls.push(door.blocker);
+                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, entity)) walls.push(door.blocker);
         }
         return walls;
     }
@@ -4654,10 +4506,25 @@ export class Game {
             seenWallIds.add(wall.id);
             walls.push(wall);
         };
+        if (category === EXPERIMENTAL_COLLISION_CATEGORY.HUMAN_PLAYER && entity.isIntangible()) {
+            // Phase Shifter still passes ordinary walls. Keep the entire closed
+            // shortcut boundary solid, including the hallway shoulders and sides.
+            for (const door of Game.prototype.getExperimentalLockedShortcutDoors.call(this, entity)) {
+                appendWall(door.blocker);
+            }
+            for (const area of this.experimentalRooms) {
+                if (!area.shortcut || entity.unlockedShortcutIds.has(area.shortcut.id)) continue;
+                for (const wall of this.experimentalWallSpatialIndexes.get(area.id)?.queryBounds(queryBounds) || []) {
+                    appendWall(wall);
+                }
+            }
+            return walls;
+        }
         for (const roomId of roomIds) {
             const index = this.experimentalWallSpatialIndexes.get(roomId);
             for (const wall of index?.queryBounds(queryBounds) || []) appendWall(wall);
             for (const door of connectedDoors) {
+                if (!door.sharedWallIds?.length) continue;
                 const owner = this.experimentalRooms.find(candidate => candidate.walls.some(wall => door.sharedWallIds.includes(wall.id)));
                 if (!owner) continue;
                 const sharedCandidates = this.experimentalWallSpatialIndexes.get(owner.id)?.queryBounds(queryBounds) || [];
@@ -4666,9 +4533,7 @@ export class Game {
         }
         for (const door of connectedDoors) {
             if (door.blockedCategories.includes(category)
-                || (category === EXPERIMENTAL_COLLISION_CATEGORY.HUMAN_PLAYER
-                    && (Game.prototype.isExperimentalProgressionDoorLocked.call(this, door)
-                        || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)))) appendWall(door.blocker);
+                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, entity)) appendWall(door.blocker);
         }
         return walls;
     }
@@ -4690,6 +4555,7 @@ export class Game {
         const previousRoomId = player.roomId;
         const currentRoom = Game.prototype.getExperimentalRoom.call(this, previousRoomId);
         for (const door of (this.experimentalDoors || []).filter(candidate => candidate.roomIds.includes(previousRoomId))) {
+            if (Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, player)) continue;
             const along = door.orientation === 'HORIZONTAL' ? player.x : player.y;
             if (along < door.openingMin || along > door.openingMax) continue;
             const candidateId = door.roomIds.find(roomId => roomId !== previousRoomId);
@@ -4704,7 +4570,6 @@ export class Game {
                 || (direction < 0 && across < door.boundaryCoordinate - clearance)) {
                 Game.prototype.unindexExperimentalEntity.call(this, 'players', player, previousRoomId);
                 player.roomId = candidateId;
-                if (candidate.roomNumber > 0) player.experimentalLastCombatRoomId = candidate.id;
                 Game.prototype.indexExperimentalEntity.call(this, 'players', player);
                 break;
             }
@@ -4712,7 +4577,6 @@ export class Game {
         const nextRoom = Game.prototype.getExperimentalRoom.call(this, player.roomId);
         if (player.roomId !== previousRoomId && nextRoom?.roomNumber > 0) {
             Game.prototype.showExperimentalSectorMessage.call(this, nextRoom.roomNumber);
-            Game.prototype.showExperimentalObjectiveMessage.call(this);
         }
         if (player.roomId !== previousRoomId
             && currentRoom?.roomNumber > 0
@@ -4947,7 +4811,7 @@ export class Game {
 
             if (player.isNPC) {
                 player.resetLevelProgress();
-                const npcLevel = Game.prototype.getExperimentalEnemyLevel.call(this, room.npcLevel);
+                const npcLevel = room.npcLevel;
                 player.configureShields(this.startingShieldCharges, getShieldRechargeDelay(this.shieldRechargeRate));
                 player.initializeNPCLevel(npcLevel, Math.random);
                 const humanColor = this.players.find(candidate => !candidate.isNPC)?.color;
@@ -4955,7 +4819,6 @@ export class Game {
                 player.rollAggression();
             } else {
                 player.color = chooseDifferentPlayerColor(player.color);
-                Game.prototype.reconcileExperimentalNPCColorConflicts.call(this, player);
                 player.startExperimentalRespawnPhase(spawn.x, spawn.y);
                 Game.prototype.spawnExperimentalPlayerSpecter.call(this, player);
                 Game.prototype.showExperimentalSectorMessage.call(this, 1);
@@ -5270,7 +5133,7 @@ export class Game {
         if (this.gameState === GAME_MODE.EXPERIMENTAL && player.isNPC && player.isOrdinaryExperimentalNPC) {
             player.isEliminated = true;
             player.respawnTimer = 0;
-            Game.prototype.resolveExperimentalOrdinaryNPCDeath.call(this, player, killer);
+            Game.prototype.resolveExperimentalOrdinaryNPCDeath.call(this, player);
         }
         if (player.entityType === SPRAAK_ENTITY_TYPE) {
             player.isEliminated = true;
@@ -5279,10 +5142,6 @@ export class Game {
             Game.prototype.unindexExperimentalEntity.call(this, 'players', player);
             const index = this.players.indexOf(player);
             if (index !== -1) this.players.splice(index, 1);
-        }
-
-        if (this.gameState === GAME_MODE.EXPERIMENTAL && !player.isNPC) {
-            player.experimentalWorldResetPending = !this.coopPilots;
         }
 
         const primaryMusicPlayer = Game.prototype.getPrimaryMusicPlayer.call(this);
@@ -5387,10 +5246,7 @@ export class Game {
         }
 
         if (Game.prototype.isSector9BBGDefender.call(this, player)) {
-            player.isEliminated = true;
-            player.respawnTimer = 0;
-            Game.prototype.unindexExperimentalEntity.call(this, 'players', player);
-            Game.prototype.checkSector9BBGEncounterCompletion.call(this);
+            Game.prototype.resolveSector9BBGDefenderDeath.call(this, player);
         }
 
         if (this.gameState === 'ARCADE') {
@@ -5441,6 +5297,7 @@ export class Game {
         const other = human === first ? second : first;
         const isAdjacentEnvironment = other instanceof Asteroid || other instanceof SpaceDebris || other instanceof Satellite;
         return Boolean(human && isAdjacentEnvironment
+            && !Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, human)
             && Game.prototype.isExperimentalDoorAdjacent.call(this, human, door, other?.radius || 0)
             && Game.prototype.isExperimentalDoorAdjacent.call(this, other, door, human.radius || 0));
     }
@@ -5753,11 +5610,13 @@ export class Game {
         // Spraak contact is an asymmetric Game-owned combat outcome. World bodies
         // intentionally never enter this ship-only pass.
         this.spraakShipContacts ??= new WeakMap();
+        const activeAreaIds = simulationEntities?.areaIds;
         for (const spraak of this.players.filter(player => player?.entityType === SPRAAK_ENTITY_TYPE
-            && !player.isDead && !player.isEliminated)) {
+            && !player.isDead && !player.isEliminated && (!activeAreaIds || activeAreaIds.has(player.roomId)))) {
             const contacts = this.spraakShipContacts.get(spraak) || new Set();
             this.spraakShipContacts.set(spraak, contacts);
-            for (const ship of this.players) {
+            const roomShips = this.experimentalAreaIndexes?.get(spraak.roomId)?.players || this.players;
+            for (const ship of roomShips) {
                 if (!ship || ship === spraak || ship.entityType === SPRAAK_ENTITY_TYPE
                     || ship.isDead || ship.isEliminated || ship.roomId !== spraak.roomId) continue;
                 if (!checkCollision(spraak, ship)) {
@@ -6087,12 +5946,11 @@ export class Game {
                     owner: this.players[0],
                     mouseFiringPlayer: this.getHudMouseFiringPlayer(),
                     rooms: this.experimentalRooms,
+                    lockedShortcutDoors: this.gameState === GAME_MODE.EXPERIMENTAL
+                        ? this.getExperimentalLockedShortcutDoors() : [],
                     hazards: this.hazards,
                     gameMode: this.gameState,
-                    shopEligible: Boolean(Game.prototype.getHumanSector0InteractionArea.call(this)),
-                    shopMenuOpen: this.isShopMenuOpen || Boolean(this.coopShopVisible),
-                    weaponShopOpen: this.activeSector0Shop === 'WEAPONS_SHOP',
-                    currentArea: this.experimentalRooms?.find(area => area.id === this.players[0]?.roomId) || null,
+                    shop: this.gameState === GAME_MODE.EXPERIMENTAL ? ADVENTURE_SHOP : null,
                     profileName: this.coopViewActive ? this.players[0]?.name : this.gameState === GAME_MODE.EXPERIMENTAL
                         && Number.isInteger(this.selectedExperimentalProfileSlot)
                         ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)?.name || null
@@ -6463,7 +6321,7 @@ export class Game {
 
     updateExperimentalDialogue(dt) {
         const state = this.experimentalDialogueState;
-        if (!state) return;
+        if (this.headless || !state) return;
 
         const sequences = Game.prototype.getExperimentalDialogueSequences.call(this)
             .slice()
@@ -6509,8 +6367,17 @@ export class Game {
         // Sector 1 intentionally uses only the generic space background.
     }
 
-    drawExperimentalScenery() {
-        // Single-sector Adventure has no campaign scenery composition.
+    drawExperimentalScenery(ctx, camera, renderContext) {
+        const area = renderContext?.currentArea;
+        if (area?.roomNumber !== SECTOR_9_BBG_ENCOUNTER.roomNumber) return;
+        const image = this.assets?.[SECTOR_9_BBG_ENCOUNTER.imageAssetKey];
+        if (!image) return;
+        const rect = getSector9BBGImageRect(area);
+        ctx.save();
+        camera.apply(ctx, rect.centerX, rect.centerY);
+        ctx.globalAlpha = 0.9;
+        ctx.drawImage(image, -rect.width / 2, -rect.height / 2, rect.width, rect.height);
+        ctx.restore();
     }
 
     drawExperimentalDialogue() {
@@ -6540,16 +6407,14 @@ export class Game {
             ctx.stroke();
             ctx.restore();
         }
-        for (const door of this.experimentalDoors || []) {
-            const shortcutLocked = Game.prototype.isExperimentalShortcutDoorLocked.call(this, door);
-            if (!shortcutLocked && !Game.prototype.isExperimentalProgressionDoorLocked.call(this, door)) continue;
+        for (const door of Game.prototype.getExperimentalLockedShortcutDoors.call(this)) {
             const blocker = door.blocker;
             const dx = blocker.end.x - blocker.start.x;
             const dy = blocker.end.y - blocker.start.y;
             ctx.save();
             camera.apply(ctx, blocker.start.x, blocker.start.y);
-            ctx.strokeStyle = shortcutLocked ? door.color : '#ff5a5a';
-            ctx.shadowColor = shortcutLocked ? door.color : '#ff2020';
+            ctx.strokeStyle = door.color;
+            ctx.shadowColor = door.color;
             ctx.shadowBlur = 18;
             ctx.lineWidth = 10;
             ctx.beginPath();

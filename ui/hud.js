@@ -17,7 +17,6 @@ export class HUD {
 
         this.drawMinimap(ctx, players, asteroids, camera, swapUI, minimapContext);
         this.drawScoreboard(ctx, players, swapUI, minimapContext?.gameMode);
-        this.drawShopPrompts(ctx, minimapContext?.currentArea, minimapContext?.shopEligible, minimapContext?.shopMenuOpen);
         
         if (isSplitScreen) {
             // Local PVP: Two meters, centered between boxes and center line
@@ -35,23 +34,6 @@ export class HUD {
             this.drawXPBar(ctx, players[0], 1920 / 2, 980, 6);
             this.drawSpeedMeter(ctx, players[0], 1920 / 2, 980, 6);
         }
-    }
-
-    drawShopPrompts(ctx, currentArea, shopEligible, shopMenuOpen) {
-        if (!currentArea?.displayText || shopMenuOpen) return;
-        ctx.save();
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#fff';
-        ctx.shadowColor = '#000';
-        ctx.shadowBlur = 12;
-        ctx.font = 'bold 28px Orbitron';
-        ctx.fillText(currentArea.displayText, 960, 790);
-        if (shopEligible) {
-            ctx.font = '18px Orbitron';
-            ctx.fillStyle = '#00ffff';
-            ctx.fillText('Press Space Bar to Enter Shop', 960, 830);
-        }
-        ctx.restore();
     }
 
     drawLevelDisplay(ctx, player, x, y) {
@@ -664,8 +646,7 @@ export class HUD {
         }
         ctx.stroke();
 
-        // Experimental minimap geometry is projected directly from the current
-        // area's authoritative wall segments; the HUD owns no duplicate layout.
+        // Project the shared walls and the local pilot's closed entrances.
         if (usesRoom) {
             ctx.strokeStyle = '#00ffff';
             ctx.lineWidth = 1;
@@ -677,6 +658,16 @@ export class HUD {
                 ctx.lineTo(end.x, end.y);
             });
             ctx.stroke();
+            ctx.lineWidth = 2;
+            for (const door of minimapContext.lockedShortcutDoors || []) {
+                const start = positionOnMap(door.blocker.start);
+                const end = positionOnMap(door.blocker.end);
+                ctx.strokeStyle = door.color;
+                ctx.beginPath();
+                ctx.moveTo(start.x, start.y);
+                ctx.lineTo(end.x, end.y);
+                ctx.stroke();
+            }
         }
 
         // Asteroids
@@ -700,6 +691,13 @@ export class HUD {
                 ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
                 ctx.fill();
             });
+        }
+
+        const shop = minimapContext?.shop;
+        if (shop && belongsOnMap(shop)) {
+            const point = positionOnMap(shop);
+            ctx.strokeStyle = '#00ffff';
+            ctx.strokeRect(point.x - 4, point.y - 4, 8, 8);
         }
 
         // Players

@@ -33,21 +33,16 @@ test('Specters do not satisfy ordinary NPC population and expire without reward 
     const game = {
         gameState: GAME_MODE.EXPERIMENTAL, players: [...ordinary, ...specters],
         experimentalRooms: [{ id: roomId }],
-        experimentalEncounterStates: new Map([[roomId, { npcLevel: 5 }]]),
         experimentalAreaIndexes: new Map([[roomId, { players: new Set([...ordinary, ...specters]) }]]),
-        spawnOrdinaryExperimentalRoomNPCs(id, placed, count) { this.spawned = count; },
         clearAimLocksForTarget() {}
     };
-    const spawn = Game.prototype.spawnOrdinaryExperimentalRoomNPCs;
-    Game.prototype.spawnOrdinaryExperimentalRoomNPCs = function (id, placed, count) { this.spawned = count; };
-    assert.equal(Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(game, roomId), 1);
-    Game.prototype.spawnOrdinaryExperimentalRoomNPCs = spawn;
-    assert.equal(game.spawned, 1);
+    assert.equal(game.players.filter(player =>
+        Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(game, player, roomId)).length, ordinary.length);
     specters[0].specterAge = specters[0].specterLifeSpan;
     assert.equal(Game.prototype.removeExpiredSpecters.call(game), 1);
     assert.equal(game.players.includes(specters[0]), false);
     assert.equal(game.experimentalAreaIndexes.get(roomId).players.has(specters[0]), false);
-    assert.equal(game.spawned, 1, 'timeout does not reconcile or reward');
+    assert.equal(game.players.length, ordinary.length + specters.length - 1);
 });
 
 test('each human respawn Specter replaces the previous one and remains outside ordinary population', () => {

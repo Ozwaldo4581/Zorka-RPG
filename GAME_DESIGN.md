@@ -24,28 +24,21 @@ XP, level upgrades, weapon purchases, utility unlocks and ship modifications giv
 
 Death has a meaningful cost, but Adventure is not a one-life Arcade run. The player returns to Sector 1, retaining established persistent progression while losing carried Scrap. The respawn Specter creates a limited recovery opportunity based on Scrap held before death. Its reward is not a refund of all lost Scrap. Temporary combat state and persistent progression must remain distinct.
 
-### Escalation is deliberate
+### Exploration and regional difficulty
 
-The current world centers on Sector 1 and four connected terminal Sector 0 locations. The player may voluntarily spend Scrap at The Space Bar to raise encounter difficulty. Ordinary enemy level/population responds to this encounter state, independently of the human's own RPG level. Special enemies such as Specters and Spraaks do not count toward ordinary encounter population. Do not substitute automatic Arcade waves for this system.
+Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. Pilots open the Blue, Green and Magenta shortcuts to Sector 1 by approaching the entrances in Sectors 4, 6 and 8 respectively. Each unlock lets that pilot use the shortcut in either direction and persists with their Adventure save or co-op pilot session.
+
+Sector 1 provides the starter asteroid fields and level-one Spraaks. Sectors 2–8 increase ordinary ship population and level by sector. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby. Regional Spraaks also use sector level.
+
+Sector 9 contains the original BBG artwork, cover, and seven fixed level-20 defenders. All pilots share the same formation. Each defeated defender pays the normal RPG combat rewards. The last defender starts a five-minute cooldown, then the entire formation returns at its original anchors. If a ship overlaps an anchor when restoration is due, the formation returns once the anchor clears. Players can keep exploring and fighting while the cooldown runs.
 
 ## Current Adventure loop
 
-1. Enter Adventure using a local profile.
-2. Fly through Sector 1, engage ships and hazards, and collect Scrap.
-3. Earn XP and apply available level upgrades; manage weapons, reloads, HP and shields.
-4. Travel to a connected Sector 0 location for purchases or encounter escalation.
-5. Return to combat with the resulting progression and loadout.
-6. On death, rebuild run-scoped world state, preserve established profile progression and return to Sector 1; the respawn Specter offers limited Scrap recovery.
-
-| Location | Player purpose |
-| --- | --- |
-| Sector 1 | Combat, hazard navigation, Scrap collection and progression |
-| Sector 0 — Weapons (left) | Weapon purchases and eligible primary selection |
-| Sector 0 — Utility (above) | Purchase distinct utility abilities |
-| Sector 0 — Ship Modification (right) | Purchase ship improvements |
-| Sector 0 — The Space Bar (below) | Buy A Round to increase encounter difficulty |
-
-These are physical locations in the current world, not a nine-sector campaign or a commitment to future world size. Additional sectors, modes, narrative systems and multiplayer are not implied by dormant code or historical documentation.
+1. Enter Adventure with a local profile and launch from the center of Sector 1.
+2. Break asteroids for Scrap, fight Spraaks for XP, and apply available level upgrades.
+3. Fly northwest to the Sector 1 shop for weapons, utilities, and ship modifications. Ships keep their momentum while shopping, and hazards can still cause damage.
+4. Follow the south hallway to Sector 2 and explore the remaining sectors. Return to Sector 1 to shop.
+5. On death, return to Sector 1 with established progression and a recovery Specter that offers a portion of the lost Scrap. Regional enemies, asteroid fields, and pending replacements remain in the current world.
 
 ## Design guardrails
 
@@ -61,4 +54,4 @@ The developer decides new gameplay goals, major world expansion, progression red
 
 ## Private Adventure co-op playtest
 
-Up to four allied pilots share one Adventure encounter. They start with fresh session-only progression and one level-one ordinary enemy. The four Sector 0 services remain available, including The Space Bar's paid encounter escalation. Enemy tuning and reward values follow Adventure. Weapon attacks cannot hurt allied pilots. Kill credit goes to the credited pilot and each pickup can be collected once. A pilot who dies loses their own Scrap and receives their own respawn and recovery Specter while the shared fight continues.
+Up to four allied pilots share one Adventure world and start with fresh session-only progression. Pilots can fly in different sectors while others shop or fight. Weapon attacks cannot hurt allied pilots. Kill credit goes to the credited pilot and each pickup can be collected once. A pilot who dies loses their own Scrap and receives their own respawn and recovery Specter while the shared world continues.

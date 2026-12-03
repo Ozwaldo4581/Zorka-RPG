@@ -1,15 +1,287 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
+import { Player } from '../entities/player.js';
+import { Projectile } from '../entities/projectile.js';
 import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
 import { createCoopSimulation } from '../coop/simulation.js';
-import { applyAdventureView, startAdventureView } from '../coop/presentation.js';
+import { applyAdventureView, playAdventureEvent, startAdventureView } from '../coop/presentation.js';
 import { createCoopShipMotion } from '../coop/ship-motion.js';
 import { createCoopTransport } from '../coop/transport.js';
-import { VERSION } from '../coop/protocol.js';
+import { validInput, VERSION } from '../coop/protocol.js';
+import { unpackAdventureSnapshot } from '../coop/snapshot-codec.js';
+import { ADVENTURE_SHOP, EXPERIMENTAL_SHORTCUT_ID } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
+
+function placeInArea(game, pilot, roomId, x, y) {
+    game.unindexExperimentalEntity('players', pilot);
+    Object.assign(pilot, { roomId, x, y });
+    game.indexExperimentalEntity('players', pilot);
+}
+
+test('recipient snapshots prefetch at open entrances and remove entities after departing', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [pilot, guest] = game.players.filter(player => !player.isNPC);
+    const sector1 = 'experimental-room-1';
+    const sector2 = 'experimental-room-2';
+    const hallway = 'experimental-hallway-1-2';
+    placeInArea(game, guest, sector2, 4800, 9900);
+    game.createExplosion(4800, 9900, 20, sector2);
+    game.playSpatialEvent('laser_fire', 4800, 9900, sector2);
+
+    const start = simulation.snapshot(1);
+    const guestFrame = simulation.snapshot(2);
+    assert.deepEqual(start.areaIds, [sector1]);
+    assert.equal(start.players.some(player => player.pilot === 2), false);
+    assert.deepEqual(start.events, []);
+    assert.equal(start.eventCursor, guestFrame.eventCursor);
+    assert.equal(guestFrame.events.at(-1).roomId, sector2);
+    const guestId = guestFrame.pilot;
+    game.onCoopPresentationEvent({ type: 'damage', combat: true, attacker: pilot.id, roomId: sector2 });
+    assert.equal(simulation.snapshot(1).events.at(-1).attacker, pilot.id);
+
+    placeInArea(game, pilot, hallway, 4800, 8700);
+    const near = simulation.snapshot(1);
+    assert.deepEqual(near.areaIds, [hallway, sector2]);
+    assert.equal(near.players.find(player => player.pilot === 2).id, guestId);
+    assert.equal(near.vfx.length, 1);
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    applyAdventureView(view, near);
+    assert.deepEqual(view.getExperimentalActiveAreaIds(), new Set([hallway, sector2]));
+
+    placeInArea(game, pilot, sector1, 4800, 5375);
+    const departed = simulation.snapshot(1);
+    assert.deepEqual(departed.areaIds, [sector1, hallway]);
+    applyAdventureView(view, departed);
+    assert.equal(view.players.some(player => player.id === guestId), false);
+    assert.equal(view.experimentalAreaIndexes.get(sector2).players.size, 0);
+    assert.equal(view.vfx.length, 0);
+    assert.equal(simulation.snapshot(2).pilot, guestId);
+});
+
+test('a relevant projectile keeps its owner identity after the owner leaves and expires', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [pilot, guest] = game.players.filter(player => !player.isNPC);
+    const shot = Object.assign(new Projectile(pilot.x + 100, pilot.y, 1, 0), {
+        owner: guest, roomId: pilot.roomId
+    });
+    game.addProjectile(shot);
+    const first = simulation.snapshot(1);
+    const ownerId = first.projectiles[0].owner;
+    assert.equal(first.players.some(player => player.id === ownerId), true);
+    placeInArea(game, guest, 'experimental-room-2', 4800, 9900);
+    simulation.expire(2);
+    const frame = simulation.snapshot(1);
+    assert.equal(frame.projectiles[0].id, first.projectiles[0].id);
+    assert.equal(frame.projectiles[0].owner, ownerId);
+    assert.equal(frame.players.some(player => player.id === ownerId), false);
+    assert.equal(frame.references.find(owner => owner.id === ownerId).roomId, guest.roomId);
+
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    applyAdventureView(view, frame);
+    assert.equal(view.projectiles[0].owner.id, ownerId);
+    assert.equal(view.experimentalAreaIndexes.get(guest.roomId).players.size, 0);
+});
+
+test('maximum density co-op snapshots fit a populated shared sector without sending NPC inventories', t => {
+    t.mock.method(Math, 'random', () => 0.25);
+    const simulation = createCoopSimulation();
+    const { game } = simulation;
+    game.asteroidDensityLevel = 5;
+    const roomId = 'experimental-room-8';
+    for (let id = 1; id <= 4; id++) {
+        simulation.admit(id);
+        placeInArea(game, game.players.find(player => player.id === -id), roomId, 18400, 2700);
+    }
+    const owner = game.getHumanPlayer();
+    owner.unlockedShortcutIds = new Set(Object.values(EXPERIMENTAL_SHORTCUT_ID));
+    for (let index = 0; index < 100; index++) {
+        game.addProjectile(Object.assign(new Projectile(18000 + index * 8, 2700, 1, 0), { owner, roomId }));
+    }
+    const frame = simulation.snapshot(1);
+    assert.deepEqual(frame.unlockedShortcutIds, Object.values(EXPERIMENTAL_SHORTCUT_ID));
+    assert.equal(frame.players.filter(player => player.pilot).length, 4);
+    assert.equal(frame.players.filter(player => player.isNPC && player.entityType !== 'SPRAAK').length, 15);
+    assert.ok(frame.players.filter(player => player.entityType === 'SPRAAK').length > 150);
+    assert.equal(frame.projectiles.length, 100);
+    assert.ok(frame.players.filter(player => player.isNPC).every(player => !Object.hasOwn(player, 'weaponPurchaseTiers')));
+    assert.ok(Buffer.byteLength(JSON.stringify({ type: 'snapshot', tick: 1, world: frame })) < 128 * 1024);
+});
+
+test('dense combat sends a lossless compact snapshot within the unchanged wire limit', async t => {
+    t.mock.method(Math, 'random', () => 0.25);
+    const simulation = createCoopSimulation();
+    const { game } = simulation;
+    const sector8 = 'experimental-room-8';
+    game.asteroidDensityLevel = 5;
+    for (let id = 1; id <= 4; id++) {
+        simulation.admit(id);
+        placeInArea(game, game.players.find(player => player.id === -id), sector8, 18400, 2700);
+    }
+    const owner = game.getHumanPlayer();
+    const target = game.getExperimentalAreaEntities(sector8, 'players').find(player => player.isNPC);
+    owner.lockedAimTarget = target;
+    for (let index = 0; index < 150; index++) {
+        game.addProjectile(Object.assign(new Projectile(18000 + index * 8, 2700, 1, 0), {
+            owner, roomId: sector8, isMissile: index === 0
+        }));
+    }
+    // Fragmentation, debris and shots coexist late in a max-density fight.
+    game.spawnDebrisBurst(18000, 2700, sector8, 280);
+    game.createFloatingText('+10 Scrap', owner.x, owner.y, owner.color, sector8);
+    const expected = JSON.parse(JSON.stringify(simulation.snapshot(1)));
+    assert.ok(Buffer.byteLength(JSON.stringify(expected)) > 128 * 1024);
+
+    const origin = 'http://localhost:5173';
+    const host = createCoopTransport({
+        port: 0, origins: new Set([origin]),
+        simulation: { admit() {}, expire() {}, step() {}, snapshot: simulation.snapshot }
+    });
+    t.after(() => host.close());
+    await once(host.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${host.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const first = once(socket, 'message');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: host.roomCode, claim: host.hostClaim }));
+    const [packet] = await first;
+    const frame = JSON.parse(packet);
+    assert.equal(frame.type, 'admitted');
+    assert.equal(frame.compact, true);
+    assert.ok(packet.length < 128 * 1024);
+    const decoded = unpackAdventureSnapshot(frame.world);
+    assert.deepEqual(decoded, expected);
+
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    const pilot = applyAdventureView(view, decoded);
+    assert.equal(pilot.lockedAimTarget.name, target.name);
+    assert.equal(view.projectiles[0].owner, pilot);
+    assert.equal(view.projectiles[0].isMissile, true);
+    assert.equal(view.vfx.at(-1).text, '+10 Scrap');
+});
+
+test('only unacknowledged relevant combat events repeat on the wire', { timeout: 5000 }, async t => {
+    const simulation = createCoopSimulation();
+    const origin = 'http://localhost:5173';
+    const room = createCoopTransport({
+        port: 0, origins: new Set([origin]), simulation: { ...simulation, step() {} }
+    });
+    t.after(() => room.close());
+    await once(room.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${room.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const messages = on(socket, 'message', { signal: t.signal });
+    t.after(() => messages.return());
+    const next = async () => JSON.parse((await messages.next()).value[0]);
+    const ack = frame => socket.send(JSON.stringify({ type: 'ack', tick: frame.tick }));
+    const push = name => simulation.game.onCoopPresentationEvent({
+        type: 'spatial', name, roomId: 'experimental-room-1', x: 100, y: 100
+    });
+    push('historical');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: room.roomCode, claim: room.hostClaim }));
+    const admission = await next();
+    assert.equal(admission.type, 'admitted');
+    assert.deepEqual(admission.world.events, []);
+    ack(admission);
+    let frame;
+    do {
+        frame = await next();
+        ack(frame);
+    } while (frame.world.events.length);
+    push('first');
+    do { frame = await next(); } while (!frame.world.events.some(event => event.name === 'first'));
+    assert.deepEqual(frame.world.events.map(event => event.name), ['first']);
+    const repeated = await next();
+    assert.deepEqual(repeated.world.events.map(event => event.name), ['first']);
+    ack(repeated);
+    push('next');
+    do { frame = await next(); } while (frame.world.events.some(event => event.name === 'first')
+        || !frame.world.events.some(event => event.name === 'next'));
+    assert.deepEqual(frame.world.events.map(event => event.name), ['next']);
+    assert.equal(frame.world.eventCursor, admission.world.eventCursor + 2);
+});
+
+function addCombatTarget(game) {
+    const pilot = game.getHumanPlayer();
+    const target = new Player(pilot.x + 350, pilot.y, 99);
+    Object.assign(target, { isNPC: true, isOrdinaryExperimentalNPC: true, roomId: pilot.roomId });
+    target.initializeNPCLevel(1);
+    game.configurePlayerShields(target);
+    game.players.push(target);
+    game.indexExperimentalEntity('players', target);
+    return target;
+}
+
+test('co-op shop validates all purchases while simulation and the other pilot keep moving', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const session = createCoopSimulation();
+    session.admit(1);
+    session.admit(2);
+    const { game } = session;
+    const [buyer, guest] = game.players.filter(player => !player.isNPC);
+    buyer.scrap = guest.scrap = 1100;
+    Object.assign(buyer, { x: ADVENTURE_SHOP.x, y: ADVENTURE_SHOP.y, spawnImmunityTimer: 0 });
+    const orbit = game.asteroids[0].orbit;
+    const phase = orbit.phase;
+    const guestX = guest.x;
+    const startingHeading = buyer.rotation;
+    const startingAmmo = buyer.clipRounds;
+    const satellite = game.hazards[0];
+    Object.assign(satellite, { x: buyer.x, y: buyer.y, vx: 0, vy: 0 });
+    const health = buyer.currentHP + buyer.shieldCharges;
+    assert.equal(session.snapshot(1).shopAvailable, true);
+    assert.equal(session.snapshot(2).shopAvailable, false);
+
+    const purchaseActions = ['weapon:Antigun', 'select:Antigun', 'utility:Boost', 'modify:shield'].map(value => ({ value }));
+    session.step(dt, new Map([
+        [1, { shopOpen: true, forward: -1, fire: true, aim: 1, axes: 'ABSOLUTE',
+            actions: [...purchaseActions, { value: 'ability:Space' }, { value: 'fire-press' }] }],
+        [2, { strafe: 1, aim: 0, axes: 'ABSOLUTE', actions: purchaseActions }]
+    ]));
+    assert.deepEqual([buyer.scrap, buyer.equippedPrimaryGun, buyer.ownsUtility('Boost'), buyer.shipUpgrades.shield],
+        [0, 'Antigun', true, 1]);
+    assert.deepEqual([guest.scrap, guest.equippedPrimaryGun, guest.ownsUtility('Boost'), guest.shipUpgrades.shield],
+        [1100, 'Ballistic', false, 0]);
+    assert.ok(guest.x > guestX);
+    assert.equal(buyer.isThrusting, false);
+    assert.equal(buyer.rotation, startingHeading);
+    assert.equal(buyer.clipRounds, startingAmmo);
+    assert.equal(buyer.boostTimer, 0);
+    assert.notEqual(orbit.phase, phase);
+    assert.ok(buyer.currentHP + buyer.shieldCharges < health + 1);
+});
+
+test('co-op protocol drops the obsolete round action and validates shop input', () => {
+    const input = { seq: 1, forward: 0, strafe: 0, trigger: 0, controller: false, touch: false,
+        hook: false, aim: 0, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false, shopOpen: true };
+    assert.equal(validInput({ ...input, action: 'utility:Boost' }), true);
+    assert.equal(validInput({ ...input, action: 'round' }), false);
+    assert.equal(validInput({ ...input, shopOpen: 'true' }), false);
+});
+
+test('co-op preserves the initialized world when the final seat expires', () => {
+    const session = createCoopSimulation();
+    const { game } = session;
+    game.asteroidDensityLevel = 0;
+    game.satelliteDensityLevel = 0;
+    session.admit(1);
+    const areas = game.experimentalRooms;
+    session.expire(1);
+    assert.equal(game.players.filter(player => !player.isNPC).length, 0);
+    session.admit(2);
+    assert.equal(game.experimentalRooms, areas);
+    assert.equal(game.getHumanPlayer().id, -2);
+});
 
 test('headless solo and co-op preserve combat rewards and personal respawn timing', t => {
     assert.equal(globalThis.window, undefined);
@@ -23,7 +295,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
     const movement = [];
     for (const game of [solo, coop.game]) {
         const pilot = game.players.find(player => !player.isNPC);
-        const enemy = game.players.find(player => player.isNPC);
+        const enemy = addCombatTarget(game);
         const originalAsteroid = game.asteroids[0];
         const initialX = pilot.x;
         pilot.spawnImmunityTimer = 0;
@@ -71,7 +343,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
 
         pilot.scrap = 120;
         pilot.spawnImmunityTimer = 0;
-        game.resolvePlayerDamage(pilot, 100, game.players.find(player => player.isNPC));
+        game.resolvePlayerDamage(pilot, 100, enemy);
         assert.equal(pilot.isDead, true);
         assert.equal(pilot.scrap, 0);
         assert.equal(pilot.respawnTimer, 2);
@@ -83,12 +355,12 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
         assert.equal(pilot.isDead, false);
         assert.equal(pilot.totalXP, 100);
         assert.equal(game.players.find(player => player.isExperimentalSpawnSpecter).specterRecoveryScrap, 120);
-        assert.equal(game.asteroids.includes(originalAsteroid), game === coop.game);
+        assert.equal(game.asteroids.includes(originalAsteroid), true);
     }
     assert.deepEqual(movement[0], movement[1]);
 });
 
-test('host claim, four seats, resume takeover, late snapshot and shutdown', async t => {
+test('host claim, four seats, resume takeover, late snapshot and shutdown', { timeout: 5000 }, async t => {
     const origin = 'http://localhost:5173';
     const session = createCoopTransport({
         port: 0, origins: new Set([origin]), simulation: createCoopSimulation()
@@ -96,8 +368,9 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     t.after(() => session.close());
     await once(session.server, 'listening');
     const endpoint = `ws://127.0.0.1:${session.server.address().port}`;
-    async function join(overrides = {}) {
+    async function join(overrides = {}, observe = null) {
         const socket = new WebSocket(endpoint, { origin });
+        if (observe) socket.on('message', observe);
         await once(socket, 'open');
         const response = once(socket, 'message');
         socket.send(JSON.stringify({ type: 'join', version: VERSION, code: session.roomCode, ...overrides }));
@@ -111,18 +384,32 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     assert.equal(candidates.filter(({ result }) => result.reason === 'room-full').length, 1);
     assert.equal((await join({ version: VERSION + 1 })).result.reason, 'incompatible-build');
     const hostClosed = once(host.socket, 'close');
-    const resumed = await join({ resume: host.result.resume });
+    const slow = [];
+    const windowFilled = Promise.withResolvers();
+    const resumed = await join({ resume: host.result.resume }, packet => {
+        const message = JSON.parse(packet);
+        if (message.type === 'snapshot') {
+            slow.push(message.tick);
+            if (slow.length === 3) windowFilled.resolve();
+        }
+    });
     assert.equal(resumed.result.id, host.result.id);
     assert.equal(resumed.result.world.pilot, host.result.world.pilot);
     assert.equal(resumed.result.world.players.filter(player => player.pilot).length, 4);
     await hostClosed;
-    const slow = [];
-    resumed.socket.on('message', packet => {
-        const message = JSON.parse(packet);
-        if (message.type === 'snapshot') slow.push(message.tick);
-    });
     const fast = await join({ resume: candidates.find(({ result }) => result.type === 'admitted').result.resume });
-    await new Promise(resolve => setTimeout(resolve, 225));
+    await windowFilled.promise;
+    const lastUnacknowledgedTick = slow.at(-1);
+    const fastFrames = on(fast.socket, 'message', { signal: t.signal });
+    fast.socket.send(JSON.stringify({ type: 'ack', tick: fast.result.tick }));
+    // The fast pilot proves that the host continues sending new world states
+    // while the slow pilot's window is full.
+    for await (const [packet] of fastFrames) {
+        const message = JSON.parse(packet);
+        assert.equal(message.type, 'snapshot');
+        fast.socket.send(JSON.stringify({ type: 'ack', tick: message.tick }));
+        if (message.tick >= lastUnacknowledgedTick + 6) break;
+    }
     assert.equal(slow.length, 3, 'admission counts toward the four-frame window');
 
     // Acknowledge the newest received frame. The skipped world states should
@@ -133,12 +420,128 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     assert.equal(latest.type, 'snapshot');
     assert.ok(latest.tick > slow[2] + 2);
 
-    const fastRecovered = once(fast.socket, 'message');
-    fast.socket.send(JSON.stringify({ type: 'ack', tick: fast.result.tick }));
-    assert.ok(JSON.parse((await fastRecovered)[0]).tick >= latest.tick);
     const ended = once(resumed.socket, 'close');
     await session.close();
     assert.equal((await ended)[0], 1001);
+});
+
+test('two co-op pilots at the same shortcut receive their own access, feedback and area handoffs', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [pilot, guest] = game.players.filter(player => !player.isNPC);
+    const blue = EXPERIMENTAL_SHORTCUT_ID.SECTOR_1_TO_4;
+    const hallway = game.experimentalRooms.find(area => area.shortcut?.id === blue).id;
+    const sector1 = 'experimental-room-1';
+    const sector4 = 'experimental-room-4';
+    const source = game.experimentalDoors.find(door => door.shortcutId === blue && door.shortcutRole === 'LOCKED_SOURCE');
+    const step = (count = 1) => { for (let i = 0; i < count; i++) simulation.step(dt, new Map()); };
+    const takeView = id => {
+        const frame = JSON.parse(JSON.stringify(simulation.snapshot(id)));
+        const view = new Game(null, { headless: true });
+        startAdventureView(view);
+        const owner = applyAdventureView(view, frame);
+        for (const event of frame.events.filter(event => event.type === 'shortcut')) playAdventureEvent(view, event, owner);
+        return { frame, view, owner };
+    };
+    placeInArea(game, pilot, sector4, -4075, 2700);
+    step();
+    assert.deepEqual([...pilot.unlockedShortcutIds], [blue]);
+    assert.equal(guest.unlockedShortcutIds.size, 0);
+    placeInArea(game, pilot, sector1, 45, 2600);
+    placeInArea(game, guest, sector1, 45, 2800);
+    step();
+
+    const first = takeView(1);
+    const second = takeView(2);
+    assert.deepEqual(first.frame.unlockedShortcutIds, [blue]);
+    assert.deepEqual(second.frame.unlockedShortcutIds, []);
+    assert.ok(first.frame.players.every(record => !Object.hasOwn(record, 'unlockedShortcutIds')));
+    assert.equal(first.frame.areaIds.includes(hallway), true);
+    assert.equal(second.frame.areaIds.includes(hallway), false);
+    assert.equal(first.view.getExperimentalLockedShortcutDoors().some(door => door.id === source.id), false);
+    assert.equal(second.view.getExperimentalLockedShortcutDoors().some(door => door.id === source.id), true);
+    assert.deepEqual(first.view.experimentalObjectiveMessage.lines, ['Shortcut to Sector 1 opened.']);
+    assert.deepEqual(second.view.experimentalObjectiveMessage.lines, ['Door opens from other side']);
+    assert.equal(second.frame.events.some(event => event.type === 'shortcut' && event.pilot === pilot.id), false);
+    Object.assign(second.owner, { roomId: sector4, x: -4075, y: 2700 });
+    second.view.updateExperimentalShortcutInteraction(second.owner);
+    assert.equal(second.owner.unlockedShortcutIds.size, 0);
+
+    // Both ships charge the same opening, with the locked guest following.
+    // Host input may include unknown properties, but the host owns position and progression.
+    Object.assign(pilot, { x: 45, y: 2700, vx: -800, vy: 0 });
+    Object.assign(guest, { x: 125, y: 2700, vx: -800, vy: 0 });
+    const forged = { seq: 0, forward: 0, strafe: -1, trigger: 0, controller: false, touch: false,
+        hook: false, aim: 0, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false,
+        roomId: sector4, x: -4075, y: 2700, unlockedShortcutIds: [blue] };
+    assert.ok(validInput(forged));
+    for (let i = 0; i < 14; i++) simulation.step(dt, new Map([[-guest.id, forged]]));
+    assert.equal(pilot.roomId, hallway);
+    assert.equal(guest.roomId, sector1);
+    assert.ok(guest.x > 0);
+    assert.equal(simulation.snapshot(2).players.some(record => record.pilot === 1), false);
+    assert.equal(simulation.snapshot(1).pilot, first.frame.pilot);
+    assert.equal(simulation.snapshot(1).players.find(record => record.pilot === 2).id, second.frame.pilot);
+    assert.ok(game.getExperimentalActiveAreaIds().has(hallway));
+
+    placeInArea(game, pilot, hallway, -3970, 2700);
+    pilot.vx = -500;
+    step(13);
+    assert.equal(pilot.roomId, sector4);
+    const arrived = simulation.snapshot(1);
+    assert.equal(arrived.pilot, first.frame.pilot);
+    assert.ok(arrived.players.some(record => record.isNPC && record.roomId === sector4));
+    assert.equal(arrived.players.some(record => record.pilot === 2), false);
+    const owner = applyAdventureView(first.view, arrived);
+    assert.equal(owner.roomId, sector4);
+    assert.ok(first.view.players.every(player => player.pilot !== 2));
+});
+
+test('shortcut progress survives death and WebSocket resume, with fresh progression on a new seat', async t => {
+    const origin = 'http://localhost:5173';
+    const simulation = createCoopSimulation();
+    const session = createCoopTransport({ port: 0, origins: new Set([origin]), simulation });
+    t.after(() => session.close());
+    await once(session.server, 'listening');
+    const endpoint = `ws://127.0.0.1:${session.server.address().port}`;
+    async function join(overrides = {}) {
+        const socket = new WebSocket(endpoint, { origin });
+        await once(socket, 'open');
+        const response = once(socket, 'message');
+        socket.send(JSON.stringify({ type: 'join', version: VERSION, code: session.roomCode, ...overrides }));
+        const [packet] = await response;
+        const admission = JSON.parse(packet);
+        assert.equal(admission.type, 'admitted');
+        return { socket, admission };
+    }
+    const host = await join({ claim: session.hostClaim });
+    const guest = await join();
+    const pilot = simulation.game.players.find(player => player.id === -guest.admission.id);
+    const sector6 = 'experimental-room-6';
+    const green = EXPERIMENTAL_SHORTCUT_ID.SECTOR_1_TO_6;
+    placeInArea(simulation.game, pilot, sector6, 4800, -4060);
+    simulation.step(dt, new Map());
+    assert.deepEqual([...pilot.unlockedShortcutIds], [green]);
+    pilot.currentHP = 0;
+    simulation.game.confirmPlayerDeath(pilot);
+    for (let i = 0; i < 122; i++) simulation.step(dt, new Map());
+    assert.equal(pilot.isDead, false);
+    assert.equal(pilot.roomId, 'experimental-room-1');
+
+    const closed = once(guest.socket, 'close');
+    guest.socket.close();
+    await closed;
+    const resumed = await join({ resume: guest.admission.resume });
+    assert.equal(resumed.admission.id, guest.admission.id);
+    assert.equal(resumed.admission.world.pilot, guest.admission.world.pilot);
+    assert.deepEqual(resumed.admission.world.unlockedShortcutIds, [green]);
+    const fresh = await join();
+    assert.deepEqual(fresh.admission.world.unlockedShortcutIds, []);
+    simulation.expire(fresh.admission.id);
+    assert.deepEqual(simulation.snapshot(guest.admission.id).unlockedShortcutIds, [green]);
+    assert.deepEqual(simulation.snapshot(host.admission.id).unlockedShortcutIds, []);
 });
 
 test('allied shots, shared pickup and simultaneous deaths resolve independently', t => {
@@ -148,7 +551,7 @@ test('allied shots, shared pickup and simultaneous deaths resolve independently'
     for (let id = 1; id <= 4; id++) simulation.admit(id);
     const pilots = game.players.filter(player => !player.isNPC);
     const [first, second] = pilots;
-    const npc = game.players.find(player => player.isNPC);
+    const npc = addCombatTarget(game);
     assert.equal(game.isValidAimLockTarget(first, second), false);
     assert.equal(game.isHostileTarget(first, second), false);
     const satellite = game.hazards.find(hazard => hazard.isSatellite);
@@ -194,7 +597,7 @@ test('an expired shooter keeps projectile credit after another pilot takes the s
     simulation.admit(2);
     const { game } = simulation;
     const shooter = game.players.find(player => player.id === -1);
-    const npc = game.players.find(player => player.isNPC);
+    const npc = addCombatTarget(game);
     shooter.spawnImmunityTimer = 0;
     game.handleFire(shooter.id);
     const shot = game.projectiles.find(projectile => projectile.owner === shooter);
@@ -220,7 +623,7 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     simulation.admit(2);
     const host = simulation.game;
     const local = host.players.find(player => player.id === -2);
-    const enemy = host.players.find(player => player.isNPC);
+    const enemy = addCombatTarget(host);
     local.lockedAimTarget = enemy;
     local.clipRounds = 3;
     local.scrap = 25;
@@ -236,7 +639,7 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     assert.equal(pilot.pilot, 2);
     assert.equal(pilot.getPrimaryAmmoState().ammo, 3);
     assert.equal(pilot.scrap, 25);
-    assert.equal(pilot.lockedAimTarget, view.players.find(player => player.isNPC));
+    assert.equal(pilot.lockedAimTarget, view.players.find(player => player.id === frame.players.find(player => player.pilot === 2).target));
     assert.equal(view.camera.x, local.x);
     assert.equal(typeof view.vfx[0].draw, 'function');
     assert.equal(frame.events.at(-1).name, 'laser_fire');
@@ -297,6 +700,25 @@ test('large co-op snapshots stop at the byte cap and resume with fresh state', a
     const next = once(socket, 'message');
     socket.send(JSON.stringify({ type: 'ack', tick: received[1].tick }));
     assert.ok(JSON.parse((await next)[0]).world.step > latestStep);
+});
+
+test('an oversized frame still fails the 128 KiB limit when packing cannot reduce it', async t => {
+    const origin = 'http://localhost:5173';
+    const world = { payload: 'x'.repeat(128 * 1024) };
+    const room = createCoopTransport({
+        port: 0, origins: new Set([origin]), simulation: {
+            admit() {}, expire() {}, step() {}, snapshot: () => world
+        }
+    });
+    t.after(() => room.close());
+    await once(room.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${room.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const response = once(socket, 'message');
+    const closed = once(socket, 'close');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: room.roomCode, claim: room.hostClaim }));
+    assert.deepEqual(JSON.parse((await response)[0]), { type: 'rejected', reason: 'snapshot-too-large' });
+    assert.equal((await closed)[0], 1008);
 });
 
 test('projectile draw poses blend by snapshot ID and skip new or detonated shots', () => {

@@ -2,6 +2,109 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
+Run the same revision on the host and browsers with protocol v7. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+
+## Slice 6 milestone verification
+
+The [acceptance checklist](OPEN_WORLD_ACCEPTANCE.md) records the release evidence. Production Chromium tested the full world route in both directions in solo and co-op, with seeded doorway approaches followed by live flight through every hallway. The host and test clients used loopback. The transport probes queued ordered game messages and ACKs in both directions with one-way delays of 10 ± 3 ms, 45 ± 12 ms and 110 ± 30 ms. Those represent nominal round trips of 20, 90 and 220 ms. The simulation left TCP and WebSocket heartbeats on loopback and injected delay and jitter into gameplay messages. Actual internet-tunnel behavior remains open.
+
+In a separate real-clock run, the full BBG formation returned **300.019 seconds** after confirmed defeat. The host spent 300.016 seconds without a connection, the reserved seat expired, and a fresh pilot received seven defenders on entering Sector 9.
+
+### Smaller lobbies and default density
+
+Application payloads exclude WebSocket and network framing. Rates use elapsed wall time. These probes ran on the shared verification machine while other work was in progress.
+
+| Pilots | Density and nominal RTT | Duration | Typical frame by recipient | Peak frame by recipient | Snapshots/sec per pilot | Mean downlink per pilot |
+| --- | --- | ---: | --- | --- | --- | --- |
+| 1 | Maximum, 20 ms | 60 s | 47.0 KiB | 64.5 KiB | 12.2 | 595 KiB/s |
+| 2 | Maximum, 90 ms | 75 s | 46.8 / 46.2 KiB | 69.9 / 65.3 KiB | 6.9 / 7.1 | 344 / 334 KiB/s |
+| 4 | Default, 20 ms | 75 s | 49.1–54.3 KiB | 63.9 KiB | 30.0 | 1,259–1,508 KiB/s |
+
+The one- and two-pilot probes fought at maximum density in Sector 8 and split into Sectors 7 and 8 in the second probe. The default-density run started split between Sectors 8 and 9, then converged in Sector 8. All three runs stayed connected. Their simulation-step p95 was 54.4, 87.3 and 9.6 ms respectively. The dense CPU profile before the Spraak correction put collision and Spraak roaming among the largest costs. A separate accelerated sample measured 57.6 ms p95 for simulation and 2.0 ms p95 per packed recipient frame. CPU contention and maximum-density world simulation both matter when comparing these rates with an independent host.
+
+### Sustained four-pilot runs
+
+The protocol-7 transport ran for **15m 01s** at maximum gameplay density. One pilot started, the second joined at 12 seconds, and seats three and four joined at 24 seconds. One planned disconnect resumed the same pilot. The run covered same-sector and split-sector combat, four normal entrance crossings, a shared Blue shortcut approach with different access, shopping alongside Sector 8 activity, three ordinary replacement cycles, personal respawn, and the BBG fight and restored roster. It confirmed seven BBG defenders again by 356.3 seconds after the run began. That checkpoint missed its one-second timing tolerance. The separate empty-host run above measured the five-minute boundary directly.
+
+The final active-sector Spraak correction then ran for **4m 00s** with four connected pilots at maximum density. Pilots started together in Sector 8, split between Sectors 8 and 9, then regrouped in Sector 8. Three losses in inactive Sector 4 were replaced once each. A per-sector invariant sampled the actual ordinary roster and found no target excess. The debug total in the earlier run counted recovery Specters through their shared NPC teardown flag and cannot establish the ordinary population ceiling.
+
+Values within a cell are for pilots 1–4. Each table uses wall-clock durations, adjusted for initial joins and the planned reconnect. Payloads are uncompressed WebSocket message bytes after any in-protocol packing.
+
+| Run and nominal RTT | Phase duration | Median frame KiB | Peak frame KiB | Snapshots/sec | Mean downlink KiB/s |
+| --- | ---: | --- | --- | --- | --- |
+| 15-minute transport run, 20 ms | 300 s | 58.0 / 59.3 / 45.5 / 43.6 | 101.5 / 101.5 / 101.6 / 84.3 | 5.73 / 4.77 / 3.81 / 4.37 | 347.1 / 309.2 / 209.1 / 211.5 |
+| 15-minute transport run, 90 ms | 300 s | 93.3 / 93.2 / 43.9 / 86.0 | 102.2 / 102.2 / 102.7 / 102.4 | 1.22 / 1.22 / 2.23 / 1.46 | 112.1 / 112.4 / 100.2 / 109.2 |
+| 15-minute transport run, 220 ms | 301 s | 40.2 / 43.9 / 36.3 / 37.3 | 104.0 / 108.7 / 63.9 / 98.8 | 3.35 / 3.29 / 4.10 / 4.08 | 170.6 / 174.3 / 142.7 / 152.7 |
+| Final correction, 20 ms | 60 s | 52.8 / 52.8 / 52.8 / 52.8 | 61.2 / 61.2 / 61.2 / 61.2 | 22.26 / 22.26 / 22.26 / 22.26 | 1148.1 / 1148.2 / 1148.3 / 1148.4 |
+| Final correction, 90 ms | 96 s | 60.9 / 61.4 / 25.8 / 25.7 | 74.4 / 75.6 / 55.7 / 55.7 | 7.47 / 7.45 / 7.93 / 7.91 | 443.2 / 453.2 / 207.3 / 206.2 |
+| Final correction, 220 ms | 85 s | 73.3 / 73.3 / 73.3 / 73.1 | 85.0 / 84.7 / 85.6 / 85.2 | 5.86 / 5.83 / 5.81 / 5.87 | 424.3 / 422.6 / 420.2 / 424.3 |
+
+Both runs had zero rejected frames and zero unexpected disconnects. Sampled socket send queues stayed at zero bytes. The probe checked that recipient areas and projectile owner references stayed resolvable as pilots moved. Clients received ship removals and updated rosters after transitions. Visible removals include both confirmed deaths and ships that left a recipient's relevant areas.
+
+The 15-minute phases delivered about 7,053–8,643 fewer frames per pilot than an uninterrupted 30 Hz schedule. The final repeat missed about 464, 2,111–2,157 and 2,039–2,044 opportunities per pilot across the three phases. These are estimates based on elapsed time. They include simulation stalls, the in-flight window and the consequences of latency, which were not counted separately. Mean application uplink after the simulation correction was about 4.0, 1.4 and 1.8 KiB/s per pilot across the three phases.
+
+On the shared two-CPU verification environment, the host-plus-probe process averaged 81–99% of one core in the long run and 66–80% in the final repeat. Sampled RSS peaked at 244 and 261 MiB. The long run's simulation-step p95 was 72.5 / 195.9 / 138.1 ms. The final repeat measured 36.1 / 59.2 / 46.7 ms. The load changed across phases, so the figures describe those scenarios. Maximum-density pacing remains below the target on this host. The observed peak across both runs was 108.7 KiB, under the unchanged 128 KiB cap.
+
+## Sector 9 BBG playtest
+
+1. Fly south from Sector 8 into Sector 9. Look for the original artwork and seven stationary defender ships around it.
+2. Destroy one defender. Have the other pilot enter the sector and check that they find the six survivors with their current shields and hull. Leave and return to check that the same damage and defeats persist.
+3. Destroy the last defender. Check the local “BBG defeated” message, then keep flying or have the other pilot shop in Sector 1. After five minutes, look for the full seven-ship formation at its original anchors.
+4. For a host continuity check, close every browser connection after the last defender falls and leave the host process running. Rejoin after five minutes and return to Sector 9. Co-op seats expire after 30 seconds, so a later admission starts with fresh pilot progression in the same host world.
+
+### Slice 5 snapshot measurements
+
+Loopback runs sampled about 4.8 seconds per case using real WebSocket clients and cumulative acknowledgements. Combat used live defender AI and pilot weapons. The defeat case also applied authoritative damage to the remaining formation in one burst, capturing the debris and effects in the snapshots.
+
+| Pilots’ sectors | Activity | Peak JSON frame | Snapshots/sec per pilot |
+| --- | --- | ---: | ---: |
+| 9 / 9 / 9 / 9 | Idle | 8.7 KiB | 30.0 |
+| 9 | Combat | 51.7 KiB | 29.8 |
+| 9 / 9 / 9 / 9 | Combat | 57.6 KiB | 30.0 |
+| 9 / 9 / 9 / 9 | Defeat burst | 65.7 KiB | 30.0 |
+| 9 / 9 / 8 / 8, maximum asteroid density | Combat | 86.0 KiB | 28.9 |
+
+The mixed case peaked at 37.9 KiB for Sector 9 recipients and 86.0 KiB for Sector 8 recipients. Every sample fit within the 128 KiB limit. Sampled outbound queues were empty. The 95th percentile gap between frames was at most 51.1 ms across all cases. Sustained combat and internet pacing remain open for Slice 6.
+
+## Shortcut playtest
+
+1. Start two fresh pilots in Sector 1. Approach the blue entrance halfway up its west wall. Both should see the blue barrier and the message “Door opens from other side.”
+2. Send one pilot through the normal route via Sectors 2 and 3. In Sector 4, approach the east-wall entrance until “Shortcut to Sector 1 opened.” appears. Return through the blue hallway.
+3. Line both pilots up at the blue entrance in Sector 1 and fly into it. The pilot with access sees an open entrance in the world and minimap and can enter. The other pilot should still see the blue barrier and stop at the entrance.
+4. Defeat the pilot with access, then rejoin with that pilot's browser within the existing 30-second resume window. Check that the blue entrance is still open for that pilot and locked for the other. A fresh pilot starts with all three locked.
+5. Repeat with green at the south wall of Sector 6 and magenta at the west wall of Sector 8. In solo Adventure, save and reopen the same profile, then open a separate profile to check slot isolation.
+
+## Slice 4 snapshot measurements
+
+An isolated loopback run sampled each case for 2.6 seconds with real WebSocket clients and cumulative acknowledgements. Pilots had different shortcut ownership. Idle cases held the simulation fixed and combat cases ran live physics, NPCs and pilot fire.
+
+| Pilots’ areas | Activity | Peak JSON frame | Snapshots/sec per pilot | p95 simulation step |
+| --- | --- | ---: | ---: | ---: |
+| Blue hallway / Sector 1 approach | Idle | 9.9 KiB | 30.4 | — |
+| 8 / 8 / 8 / 8 | Idle | 19.7 KiB | 30.4 | — |
+| 8 / 8 / 8 / 8 | Combat | 51.4 KiB | 30.0 | 6.3 ms |
+| 2 / 4 / 6 / 8 | Combat | 42.3 KiB | 30.0 | 11.4 ms |
+| 8 / 8 / 8 / 8, maximum asteroid density | Combat | 84.1 KiB | 29.9 | 14.0 ms |
+
+The shortcut field adds 25–72 JSON bytes per frame, depending on how many routes the receiving pilot owns. A second maximum-density sample reached 84.3 KiB and 26.9 snapshots/sec. All measured frames stayed under the 128 KiB limit, and sampled outbound queues were empty. Sustained combat and internet latency remain unmeasured for this slice.
+
+## Slice 3 snapshot measurements
+
+The loopback probe ran each case for 2.6 seconds with real WebSocket clients and cumulative acknowledgements. Idle cases held a populated world fixed to measure snapshot delivery. Combat cases used live NPC AI, physics, and pilot fire. Packet sizes below are maximum JSON frame sizes rounded to 0.1 KiB. Rates are snapshots per second for each recipient.
+
+| Pilots' sectors | Idle max | Combat max | Combat snapshot rate | Combat p95 simulation step |
+| --- | ---: | ---: | ---: | ---: |
+| 8 | 15.4 KiB | 46.3 KiB | 30.0 | 4.1 ms |
+| 8 / 8 | 16.7 KiB | 45.7 KiB | 30.0 | 3.7 ms |
+| 2 / 8 | 15.5 KiB | 47.1 KiB | 30.0 | 5.6 ms |
+| 8 / 8 / 8 / 8 | 19.3 KiB | 50.8 KiB | 30.0 | 3.4 ms |
+| 2 / 4 / 6 / 8 | 15.5 KiB | 42.2 KiB | 30.0 | 10.8 ms |
+| 8 / 8 / 8 / 8, maximum asteroid density | — | 85.6 KiB | 29.2 | 12.1 ms |
+
+All measured frames stayed below 128 KiB. No frame was rejected, and sampled outbound queues were empty. These are short loopback measurements. Sustained fights, higher latency, and internet-tunnel pacing remain unmeasured for Slice 3.
+
+The Slice 2 suite count fell from 274 to 270 because 12 checks for the old terminals, Space Bar, global difficulty, or world reset were retired and eight checks for the live world, starter zone, shop, and save compatibility were added. Current tests still cover entrance geometry, traversal, collision categories, minimap projection, and purchase eligibility. Slice 3 adds regional population, lifecycle, and recipient snapshot coverage.
+
 ## One-time internet setup
 
 On the host computer, create a named Cloudflare Tunnel in the Cloudflare dashboard for a domain you manage. Add a published application route from a stable hostname such as `coop.example.com` to `http://127.0.0.1:8787`. In an elevated PowerShell window on that computer, use the dashboard's Windows install command to register the connector as a service.
@@ -35,15 +138,15 @@ Verify that `index.html` and `assets/` are at the archive root, then use an auth
 
 ## Reconnect and session timing
 
-Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. The host pauses simulation when everyone disconnects, and seat reservation time keeps running. Respawns keep advancing when the connected pilots are dead.
+Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. When everyone disconnects, the host pauses flight, AI, and physics. Seat reservations, ordinary NPC respawns, and the BBG cooldown keep running. Respawns keep advancing when the connected pilots are dead.
 
-## Baseline and release checks
+## Historical private co-op baseline
 
 Initial checkout was clean on branch `work` at `c5ac2c8a9c0bd7dd482f458bb626049c17df689a`. The four focused Adventure suites passed 34 tests. The full baseline passed 258 tests and Vite produced the production build.
 
 The remote acceptance check requires the authorized itch.io test upload, the actual embed origin, a configured stable tunnel, and a browser outside the host network. Join from both browsers, regain focus in the embed, fly, fire, and confirm the same damage and kill. Interrupt the tunnel to exercise reconnection. Try a mismatched protocol version and verify the incompatible-build state.
 
-The local host regressions compare one controlled solo and co-op encounter through a shot, shield damage, NPC destruction, XP and Scrap, human death and respawn. They cover simultaneous deaths, a repeat recovery Specter, allied aim and damage eligibility, concurrent admission, resume takeover, a fifth join, delayed snapshot acknowledgement, and projectile attribution after seat expiry. Co-op uses Adventure’s world renderer, camera and HUD, plus the existing audio engine. Co-op shop transactions and leaving the room still use the co-op controls. Update both the browser and the host together for protocol v3.
+The local host regressions compare one controlled solo and co-op encounter through a shot, shield damage, NPC destruction, XP and Scrap, human death and respawn. They cover simultaneous deaths, a repeat recovery Specter, allied aim and damage eligibility, concurrent admission, resume takeover, a fifth join, delayed snapshot acknowledgement, and projectile attribution after seat expiry. Co-op uses Adventure’s world renderer, camera and HUD, plus the existing audio engine. The original playtest used separate shop controls under protocol v3.
 
 A three-second loopback stress probe used four WebSocket clients with held thrust and fire, one level-1 enemy and a burst of 100 debris. One receiver withheld acknowledgements while continuing to submit inputs. The other receivers processed 22, 21 and 18 updates, and the stalled receiver processed one. Sampled WebSocket backlog was zero bytes. Input to first shot-bearing snapshot took about 39–102 ms for the three responding clients. Host update time was 173 ms at p95 and 219 ms at maximum across 93 updates, exceeding the 16.7 ms tick budget during this shared Cloud run. These are loopback transport measurements. The four-browser performance acceptance check remains open.
 

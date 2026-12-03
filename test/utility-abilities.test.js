@@ -246,7 +246,7 @@ test('death cleanup resets temporary utility effects but preserves ownership and
 
 test('Tab is suppressed and held only during gameplay outside editable fields', t => {
     const handlers = new Map();
-    const element = { addEventListener() {} };
+    const element = { addEventListener() {}, querySelectorAll: () => [] };
     globalThis.window = { addEventListener: (type, handler) => handlers.set(type, handler) };
     globalThis.document = {
         addEventListener() {}, getElementById: () => element, querySelectorAll: () => []

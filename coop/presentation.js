@@ -6,48 +6,73 @@ import { Spraak, SPRAAK_ENTITY_TYPE } from '../entities/spraak.js';
 import { DEFAULT_GAMEPLAY_ZOOM } from '../camera.js';
 import { drawExplosionEffect, drawFloatingTextEffect } from '../ui/adventure_effects.js';
 
-const playerFields = [
-    'name', 'isNPC', 'isDead', 'isEliminated', 'entityType', 'vx', 'vy',
-    'currentHP', 'maxHP', 'hasForcefield', 'shieldCharges', 'maxShieldCharges', 'shieldRechargeDelay',
-    'presentationWarp', 'shieldLossPulseTimer', 'hullLossPulseTimer', 'spawnImmunityTimer', 'respawnTimer',
-    'isSpecter', 'isExperimentalFleeingNPC', 'specterAge', 'specterLifeSpan', 'isMartian', 'isCyborg', 'isDimensionX', 'isEventHorizon',
-    'highTide', 'scrapMagnetActive', 'activeGun', 'equippedPrimaryGun', 'weaponStreamCounts',
-    'projectileUpgradeCount', 'speedUpgradeCount', 'shieldRechargeUpgradeCount', 'deaths',
+const shipFields = [
+    'name', 'entityType', 'vx', 'vy', 'currentHP', 'maxHP', 'shieldCharges', 'maxShieldCharges',
+    'presentationWarp', 'shieldLossPulseTimer', 'hullLossPulseTimer', 'spawnImmunityTimer',
+    'specterAge', 'specterLifeSpan', 'highTide', 'level', 'state', 'deaths'
+];
+const shipFlags = [
+    'isNPC', 'isDead', 'isEliminated', 'hasForcefield', 'isSpecter', 'isExperimentalFleeingNPC',
+    'isMartian', 'isCyborg', 'isDimensionX', 'isEventHorizon', 'scrapMagnetActive', 'isSector9BBGEncounterNPC'
+];
+const pilotFields = [
+    'shieldRechargeDelay', 'respawnTimer', 'activeGun', 'equippedPrimaryGun', 'weaponStreamCounts',
+    'projectileUpgradeCount', 'speedUpgradeCount', 'shieldRechargeUpgradeCount',
     'clipRounds', 'clipReloadTimer', 'missileLevel', 'missileAmmo', 'missileReloadTimer',
-    'level', 'totalXP', 'pendingLevelUps', 'powerUpCapsules', 'scrap',
+    'totalXP', 'pendingLevelUps', 'powerUpCapsules', 'scrap',
     'purchasedUtilities', 'weaponPurchaseTiers', 'shipUpgrades',
     'boostTimer', 'boostCooldownTimer', 'emergencyBrakeActive', 'phaseShifterTimer',
-    'phaseShifterCooldownTimer', 'blackHoleCooldownTimer', 'state'
+    'phaseShifterCooldownTimer', 'blackHoleCooldownTimer'
 ];
 
-const projectileFields = [
-    'isRemoved', 'hasDetonated', 'lifeSpan', 'isUtilityEventHorizon', 'isTentacle', 'tentacleLength',
-    'isOrbital', 'orbitalAngle', 'isSkinnyMissile', 'isMissile', 'isDecoy', 'isLaser', 'isGhost'
+const projectileFlags = [
+    'hasDetonated', 'isUtilityEventHorizon', 'isTentacle', 'isOrbital',
+    'isSkinnyMissile', 'isMissile', 'isDecoy', 'isLaser', 'isGhost'
 ];
 
-export function describeAdventureView(game, entityId) {
+export function describeAdventureView(game, areaIds, entityId) {
     const base = entity => ({
         id: entityId(entity), roomId: entity.roomId, x: entity.x, y: entity.y,
         rotation: entity.rotation, radius: entity.radius, color: entity.color
     });
     const fields = (entity, keys) => Object.fromEntries(keys.map(key => [key, entity[key]]));
+    const flags = (entity, keys) => Object.fromEntries(keys.filter(key => entity[key]).map(key => [key, true]));
+    const players = game.getExperimentalEntitiesInAreas('players', areaIds);
+    const projectiles = game.getExperimentalEntitiesInAreas('projectiles', areaIds).filter(p => !p.isRemoved);
+    const asteroids = game.getExperimentalEntitiesInAreas('asteroids', areaIds);
+    const hazards = game.getExperimentalEntitiesInAreas('hazards', areaIds);
+    const visible = new Set([...players, ...projectiles, ...asteroids, ...hazards]);
+    const references = new Map();
+    const reference = entity => {
+        if (!entity) return null;
+        const id = entityId(entity);
+        if (!visible.has(entity) && !references.has(id)) {
+            references.set(id, { ...base(entity), ...flags(entity, ['isDead', 'isEliminated', 'isDimensionX']) });
+        }
+        return id;
+    };
     return {
-        players: game.players.map(player => ({
-            ...base(player), ...fields(player, playerFields),
-            pilot: player.isNPC ? null : -player.id,
-            target: entityId(player.lockedAimTarget),
-            hook: entityId(player.beamHookTarget),
-            ghosts: player.ghosts?.map(({ x, y, rotation }) => ({ x, y, rotation })) || []
+        areaIds: [...areaIds],
+        players: players.map(player => ({
+            ...base(player), ...fields(player, shipFields), ...flags(player, shipFlags),
+            ...(player.isNPC ? null : { pilot: -player.id, ...fields(player, pilotFields) }),
+            target: reference(player.lockedAimTarget) ?? undefined,
+            hook: reference(player.beamHookTarget) ?? undefined,
+            ghosts: player.ghosts?.length ? player.ghosts.map(({ x, y, rotation }) => ({ x, y, rotation })) : undefined
         })),
-        projectiles: game.projectiles.filter(p => !p.isRemoved).map(p => ({
-            ...base(p), ...fields(p, projectileFields), owner: entityId(p.owner)
+        projectiles: projectiles.map(p => ({
+            ...base(p), ...flags(p, projectileFlags), owner: reference(p.owner),
+            lifeSpan: p.lifeSpan,
+            tentacleLength: p.isTentacle ? p.tentacleLength : undefined,
+            orbitalAngle: p.isOrbital ? p.orbitalAngle : undefined
         })),
-        asteroids: game.asteroids.map(base),
-        hazards: game.hazards.map(hazard => ({
+        asteroids: asteroids.map(base),
+        hazards: hazards.map(hazard => ({
             ...base(hazard), ...fields(hazard, ['age', 'lifeSpan', 'isDebris', 'isSatellite', 'isDestroyed'])
         })),
-        vfx: game.vfx.map(effect => ({ ...base(effect), text: effect.text, life: effect.life })),
-        encounterLevel: game.getExperimentalEncounterState('experimental-room-1')?.npcLevel
+        vfx: game.getExperimentalEntitiesInAreas('vfx', areaIds)
+            .map(effect => ({ ...base(effect), text: effect.text, life: effect.life })),
+        references: [...references.values()]
     };
 }
 
@@ -63,8 +88,9 @@ export function startAdventureView(game) {
 
 export function applyAdventureView(game, frame) {
     const previous = game.players[0];
-    game.coopShopVisible = Boolean(frame.shop);
-    const entities = new Map();
+    game.coopShopAvailable = Boolean(frame.shopAvailable);
+    game.coopRelevantAreaIds = new Set(frame.areaIds);
+    const entities = new Map(frame.references.map(record => [record.id, record]));
     const hydrate = (record, prototype) => {
         const entity = Object.assign(Object.create(prototype), record);
         entities.set(record.id, entity);
@@ -74,6 +100,7 @@ export function applyAdventureView(game, frame) {
         record.entityType === SPRAAK_ENTITY_TYPE ? Spraak.prototype : Player.prototype));
     const pilot = entities.get(frame.pilot);
     if (!pilot) return;
+    pilot.unlockedShortcutIds = new Set(frame.unlockedShortcutIds);
     game.players = [pilot, ...players.filter(player => player !== pilot)];
     game.projectiles = frame.projectiles.map(record => hydrate(record, Projectile.prototype));
     game.asteroids = frame.asteroids.map(record => hydrate(record, Asteroid.prototype));
@@ -83,6 +110,7 @@ export function applyAdventureView(game, frame) {
         ...record, draw: record.text ? drawFloatingTextEffect : drawExplosionEffect
     }));
     for (const player of players) {
+        player.ghosts ??= [];
         player.lockedAimTarget = entities.get(player.target) || null;
         player.beamHookTarget = entities.get(player.hook) || null;
     }
@@ -94,8 +122,6 @@ export function applyAdventureView(game, frame) {
         for (const entity of game[kind]) game.indexExperimentalEntity(kind, entity);
     }
     game.camera.follow(pilot);
-    const encounter = game.getExperimentalEncounterState('experimental-room-1');
-    if (encounter && frame.encounterLevel) encounter.npcLevel = frame.encounterLevel;
     if (!previous || previous.roomId !== pilot.roomId || (previous.isDead && !pilot.isDead)) {
         const area = game.experimentalRooms.find(room => room.id === pilot.roomId);
         if (area?.roomNumber === 0) game.showExperimentalHallwayMessage();
@@ -113,6 +139,14 @@ export function applyAdventureView(game, frame) {
 
 export function playAdventureEvent(game, event, pilot) {
     const local = event.pilot === -pilot.pilot;
+    if (event.type === 'shortcut') {
+        if (local) game.showExperimentalObjectiveMessage(event.message);
+        return;
+    }
+    if (event.type === 'bbg-defeated') {
+        if (pilot.roomId === event.roomId) game.showExperimentalObjectiveMessage(event.message);
+        return;
+    }
     if (event.type === 'death') {
         if (local) {
             game.audio.play('death');

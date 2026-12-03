@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { INPUT_TIMEOUT_MS, RECONNECT_MS, SNAPSHOT_INTERVAL_MS, VERSION, validInput } from './protocol.js';
+import { packAdventureSnapshot } from './snapshot-codec.js';
 
 const MAX_CONNECTIONS = 24;
 const MAX_BACKLOG = 128 * 1024;
@@ -9,6 +10,7 @@ const STEP_MS = 1000 / 60;
 const MAX_STEPS = 6;
 const MAX_IN_FLIGHT = 4;
 const MAX_IN_FLIGHT_BYTES = 256 * 1024;
+const COMPACT_SNAPSHOT_BYTES = 64 * 1024;
 
 function matches(provided, expected) {
     if (typeof provided !== 'string' || provided.length !== expected.length) return false;
@@ -41,14 +43,24 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
     }
 
     function sendSnapshot(pilot, header) {
-        const frame = JSON.stringify({ ...header, tick, world: simulation.snapshot(pilot.id) });
-        const bytes = Buffer.byteLength(frame);
+        const afterEvent = header.type === 'admitted' ? Infinity : pilot.acknowledgedEventCursor;
+        const world = simulation.snapshot(pilot.id, afterEvent);
+        let frame = JSON.stringify({ ...header, tick, world });
+        let bytes = Buffer.byteLength(frame);
+        if (bytes >= COMPACT_SNAPSHOT_BYTES) {
+            const compact = JSON.stringify({ ...header, tick, compact: true, world: packAdventureSnapshot(world) });
+            const compactBytes = Buffer.byteLength(compact);
+            if (compactBytes < bytes) {
+                frame = compact;
+                bytes = compactBytes;
+            }
+        }
         if (bytes > MAX_BACKLOG) {
             reject(pilot.socket, 'snapshot-too-large');
             return;
         }
         if (pilot.inFlightBytes + bytes > MAX_IN_FLIGHT_BYTES) return;
-        pilot.inFlight.set(tick, bytes);
+        pilot.inFlight.set(tick, { bytes, eventCursor: world.eventCursor });
         pilot.inFlightBytes += bytes;
         pilot.socket.send(frame);
     }
@@ -108,12 +120,14 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
                     if (!Number.isSafeInteger(message.tick) || message.tick < 0) return reject(socket, 'invalid-message');
                     if (message.tick <= pilot.acknowledgedTick) return;
                     if (!pilot.inFlight.has(message.tick)) return reject(socket, 'invalid-message');
-                    for (const [sentTick, bytes] of pilot.inFlight) {
+                    const acknowledged = pilot.inFlight.get(message.tick);
+                    for (const [sentTick, { bytes }] of pilot.inFlight) {
                         if (sentTick > message.tick) break;
                         pilot.inFlight.delete(sentTick);
                         pilot.inFlightBytes -= bytes;
                     }
                     pilot.acknowledgedTick = message.tick;
+                    pilot.acknowledgedEventCursor = acknowledged.eventCursor;
                     return;
                 }
                 if (message.type !== 'input' || !validInput(message)) return reject(socket, 'invalid-message');
@@ -137,6 +151,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             if (!matches(message.code, roomCode)) return reject(socket, 'invalid-code');
 
             expire(Date.now());
+            simulation.maintainWorld?.();
             const resume = message.resume;
             if (resume !== undefined) {
                 if (typeof resume !== 'string' || !pilots.has(resume)) return reject(socket, 'resume-expired');
@@ -163,6 +178,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             pilot.inFlight = new Map();
             pilot.inFlightBytes = 0;
             pilot.acknowledgedTick = -1;
+            pilot.acknowledgedEventCursor = 0;
             oldSocket?.close(1008, 'Connection replaced');
             sendSnapshot(pilot, { type: 'admitted', version: VERSION, id: pilot.id, resume: pilot.credential });
         });
@@ -176,6 +192,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
         previousTime = now;
         if (!connected.length) {
             accumulator = 0;
+            simulation.maintainWorld?.();
             return;
         }
 

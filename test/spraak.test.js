@@ -27,7 +27,7 @@ test('Spraak has explicit identity, player-relative size, level HP, no shields, 
 
 function spawnGame(randomValue) {
     const game = {
-        players: [], asteroids: [], experimentalRooms: [{ id: 'sector-1' }],
+        players: [], asteroids: [], experimentalRooms: [{ id: 'sector-1', spraakLevel: 1 }],
         gameState: GAME_MODE.EXPERIMENTAL,
         experimentalEntityAreas: null,
         experimentalEncounterStates: new Map([['sector-1', { npcLevel: 2 }]])
@@ -45,7 +45,7 @@ test('Large Asteroid Spraak rolls are deterministic and anchored safely', () => 
     assert.equal(passing.game.players.length, 1);
     assert.ok(Math.hypot(passing.result.x - 400, passing.result.y - 500)
         > passing.asteroid.radius + passing.result.radius);
-    assert.equal(passing.result.level, 2);
+    assert.equal(passing.result.level, 1);
     assert.equal(spawnGame(0.5).result, null);
     const medium = new Asteroid(0, 0, 'medium');
     assert.equal(Game.prototype.rollSpraakSpawn.call({ players: [] }, medium, () => 0), null);
@@ -176,4 +176,36 @@ test('Spraak remains outside ordinary Adventure population classification', () =
     spraak.roomId = 'sector-1';
     const game = { gameState: GAME_MODE.EXPERIMENTAL };
     assert.equal(Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(game, spraak, 'sector-1'), false);
+});
+
+test('roaming Spraaks retain the first nearest eligible asteroid in a distance tie', () => {
+    const spraak = Object.assign(new Spraak(0, 0, 1), { roomId: 'home' });
+    const at = (x, roomId, isDestroyed = false) => ({ x, y: 0, radius: 20, roomId, isDestroyed });
+    const first = at(20, 'home');
+    const asteroids = [at(40, 'home'), at(1, 'away'), at(2, 'home', true), first, at(-20, 'home')];
+    spraak.update(1 / 60, { asteroids, worldRules: { wrap: false } });
+    assert.equal(spraak.clusterAnchor, first);
+});
+
+test('Spraak overlap damages ships only while its Adventure sector is active', () => {
+    const game = new Game(null, { headless: true });
+    game.gameState = GAME_MODE.EXPERIMENTAL;
+    game.initializeExperimentalRooms();
+    const starter = 'experimental-room-1';
+    const distant = 'experimental-room-2';
+    const pilot = Object.assign(new Player(4800, 2700), { roomId: starter });
+    const spraak = Object.assign(new Spraak(4700, 12000, 2), { roomId: distant });
+    const ship = Object.assign(new Player(4700, 12000, 2), { isNPC: true, roomId: distant, spawnImmunityTimer: 0 });
+    ship.restoreShieldCharges(0);
+    game.players = [pilot, spraak, ship];
+    for (const player of game.players) game.indexExperimentalEntity('players', player);
+    const hp = ship.currentHP;
+    game.update(1 / 60);
+    assert.equal(ship.currentHP, hp);
+
+    game.unindexExperimentalEntity('players', pilot);
+    Object.assign(pilot, { roomId: distant, x: 7200, y: 12000 });
+    game.indexExperimentalEntity('players', pilot);
+    game.update(1 / 60);
+    assert.ok(ship.currentHP < hp);
 });

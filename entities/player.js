@@ -2,6 +2,7 @@ import { updateNewtonian, checkCollision, nearestWrappedDisplacement, closestPoi
 import { Projectile } from './projectile.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT } from '../world_config.js';
 import { isVisibleForLifetimeWarning } from './lifetime_warning.js';
+import { normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
 
 export const PREVIOUS_BALLISTIC_SHOT_INTERVAL = 0.75;
 export const BALLISTIC_SHOT_INTERVAL = PREVIOUS_BALLISTIC_SHOT_INTERVAL / 3;
@@ -84,6 +85,7 @@ export class Player {
         this.respawnTimer = 0;
         this.shotTimer = 0;
         this.isNPC = false;
+        this.unlockedShortcutIds = new Set();
         this.isExperimentalFleeingNPC = false;
         this.isExperimentalSpawnSpecter = false;
         this.isSpecter = false;
@@ -465,7 +467,7 @@ export class Player {
         return applied;
     }
 
-    initializeNPCLevel(targetLevel, random = Math.random) {
+    initializeNPCLevel(targetLevel, random = Math.random, capsuleBudget = null) {
         if (!this.isNPC || this.level !== 0 || this.totalXP !== 0 || this.pendingLevelUps !== 0) return false;
         const normalizedLevel = Math.max(1, Math.floor(Number(targetLevel) || 1));
         this.maxHP = BASE_PLAYER_HP + (this.isNPC ? 0 : HUMAN_STARTING_HP_BONUS);
@@ -473,7 +475,7 @@ export class Player {
         this.addXP(this.getLevelThreshold(normalizedLevel));
         this.resolveNPCLevelUps(random);
         if (this.level !== normalizedLevel || this.pendingLevelUps !== 0) return false;
-        this.applyNPCCapsuleBudget(Math.max(0, this.level - 3), random);
+        this.applyNPCCapsuleBudget(capsuleBudget ?? Math.max(0, this.level - 3), random);
         return true;
     }
 
@@ -511,6 +513,7 @@ export class Player {
 
     getPersistentProgressionSnapshot() {
         return {
+            unlockedShortcutIds: [...this.unlockedShortcutIds],
             level: this.level,
             totalXP: this.totalXP,
             pendingLevelUps: this.pendingLevelUps,
@@ -552,6 +555,7 @@ export class Player {
             integer(snapshot?.shieldRechargeUpgradeCount ?? snapshot?.levelShieldUpgradeCount));
         this.deaths = integer(snapshot?.deaths);
         this.scrap = integer(snapshot?.scrap);
+        this.unlockedShortcutIds = new Set(normalizeExperimentalShortcutIds(snapshot?.unlockedShortcutIds));
         for (const id of SHOP_WEAPON_IDS) this.weaponPurchaseTiers[id] = integer(snapshot?.weaponPurchaseTiers?.[id]);
         for (const id of UTILITY_IDS) this.purchasedUtilities[id] = snapshot?.purchasedUtilities?.[id] === true;
         for (const id of Object.keys(this.shipUpgrades)) this.shipUpgrades[id] = integer(snapshot?.shipUpgrades?.[id]);

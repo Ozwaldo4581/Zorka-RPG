@@ -163,8 +163,15 @@ export class Spraak extends Player {
             this.rotation = Math.atan2(this.dashDirection.y, this.dashDirection.x) + Math.PI / 2;
             if (this.stateTimer === 0) this.state = this.target ? SPRAAK_STATE.PURSUE : SPRAAK_STATE.RETURN;
         } else {
-            const anchor = asteroids.filter(asteroid => !asteroid.isDestroyed && asteroid.roomId === this.roomId)
-                .sort((a, b) => Math.hypot(a.x - this.x, a.y - this.y) - Math.hypot(b.x - this.x, b.y - this.y))[0];
+            let anchor = null;
+            let closestDistance = Infinity;
+            for (const asteroid of asteroids) {
+                if (asteroid.isDestroyed || asteroid.roomId !== this.roomId) continue;
+                const distance = Math.hypot(asteroid.x - this.x, asteroid.y - this.y);
+                if (distance >= closestDistance) continue;
+                anchor = asteroid;
+                closestDistance = distance;
+            }
             if (anchor) this.clusterAnchor = anchor;
             if (this.clusterAnchor && !this.clusterAnchor.isDestroyed) {
                 const angle = Math.atan2(this.y - this.clusterAnchor.y, this.x - this.clusterAnchor.x) + 0.45;
