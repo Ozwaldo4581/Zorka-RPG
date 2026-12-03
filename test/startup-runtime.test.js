@@ -19,12 +19,13 @@ test('active asset loading has no dependency on removed Adventure constants', as
 
     assert.equal(game.assets.ship, 'assets/ShipSketch_256x256.png');
     assert.ok(loaded.includes('assets/space_background.webp'));
-    assert.equal(loaded.some(source => /bbg|sector/i.test(source)), false);
+    assert.equal(game.assets.bbgScenery, 'assets/BSG5.png');
 });
 
-test('startup cleanup does not recreate removed Adventure encounters', () => {
+test('cleanup clears the BBG deadline before the next world initializes', () => {
     const game = {
         camera: null,
+        sector9BBGEncounter: { respawnAt: 300_000 },
         players: [],
         asteroids: [],
         hazards: [],

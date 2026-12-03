@@ -24,6 +24,8 @@ Normal entrances admit human pilots after physical clearance at any character le
 
 Pilot approaches the far entrance in Sector 4, 6 or 8 → authoritative Game grants the corresponding shortcut ID on that Player → per-pilot swept collision, area membership and snapshot relevance use the grant → the pilot's world view and minimap update. Solo saves the grant to the active profile. In co-op, the snapshot carries only the receiving pilot's shortcut list and any associated feedback is addressed to that pilot. Resuming a seat reuses its existing Player; a fresh seat starts with an empty list.
 
+Sector 9 world initialization → one formation of seven fixed BBG ships → existing combat and reward resolution → confirmed deaths remove ships and clear aim locks → final removal records a five-minute deadline and emits sector-scoped feedback → world maintenance restores the formation at its original anchors. BBG restoration uses the same monotonic clock and maintenance entry point as ordinary respawns. It also runs while Sector 9 is inactive or all co-op connections are closed.
+
 ## Combat → progression and feedback
 
 Collision or valid attack → `Game.hitTarget()` / `resolvePlayerDamage()` → spawn protection/shield/HP outcome → confirmed death if eligible → clear invalid aim locks, resolve reward exactly once and remove or schedule respawn → reconcile canonical state and indexes → persistent progression snapshot as appropriate → VFX/HUD/audio.
@@ -51,6 +53,7 @@ Game coordinates `Player.getPersistentProgressionSnapshot()` plus legacy compati
 | Startup/profile controls | `startup-runtime.test.js`, `rpg-save-toast-damage.test.js` |
 | Topology and ordinary population | `adventure-runtime.test.js`, `open-world-topology.test.js`, `regional-population.test.js`, `spatial-hash.test.js` |
 | Personal shortcut access, presentation and resume | `open-world-topology.test.js`, `coop.test.js` |
+| BBG anchors, scaling, rewards, cooldown and co-op synchronization | `bbg-encounter.test.js` |
 | Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
 | Economy and persistence | `adventure-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
@@ -64,4 +67,4 @@ Test filenames may retain historical terminology. Inspect actual assertions and 
 
 Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative collision, rewards, room and respawn state → tick-numbered snapshot scoped to the recipient → browser tactical view and personal HUD.
 
-A resume credential follows its original pilot through a 30-second seat reservation. Expired seats free capacity and remove their ship and camera. In-flight shots retain the original owner object and award XP to it when eligible. Expired pilot progression becomes inaccessible after their final surviving references are gone. Existing recovery Specters retain ordinary pickup eligibility and expire on simulation time. With no connected pilot the host clears the physics step accumulator. Seat expiry and ordinary NPC respawn deadlines continue. The client replaces its local view on each snapshot and hydrates off-area entity references without adding them to render indexes.
+A resume credential follows its original pilot through a 30-second seat reservation. Expired seats free capacity and remove their ship and camera. In-flight shots retain the original owner object and award XP to it when eligible. Expired pilot progression becomes inaccessible after their final surviving references are gone. Existing recovery Specters retain ordinary pickup eligibility and expire on simulation time. With no connected pilot the host clears the physics step accumulator. Seat expiry, ordinary NPC respawns and the BBG deadline continue. The client replaces its local view on each snapshot and hydrates off-area entity references without adding them to render indexes.

@@ -2,7 +2,28 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
-The Slice 4 build uses protocol v6. Run the same revision on the host and both browsers. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+Run the same revision on the host and both browsers with protocol v6. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+
+## Sector 9 BBG playtest
+
+1. Fly south from Sector 8 into Sector 9. Look for the original artwork and seven stationary defender ships around it.
+2. Destroy one defender. Have the other pilot enter the sector and check that they find the six survivors with their current shields and hull. Leave and return to check that the same damage and defeats persist.
+3. Destroy the last defender. Check the local “BBG defeated” message, then keep flying or have the other pilot shop in Sector 1. After five minutes, look for the full seven-ship formation at its original anchors.
+4. For a host continuity check, close every browser connection after the last defender falls and leave the host process running. Rejoin after five minutes and return to Sector 9. Co-op seats expire after 30 seconds, so a later admission starts with fresh pilot progression in the same host world.
+
+### Slice 5 snapshot measurements
+
+Loopback runs sampled about 4.8 seconds per case using real WebSocket clients and cumulative acknowledgements. Combat used live defender AI and pilot weapons. The defeat case also applied authoritative damage to the remaining formation in one burst, capturing the debris and effects in the snapshots.
+
+| Pilots’ sectors | Activity | Peak JSON frame | Snapshots/sec per pilot |
+| --- | --- | ---: | ---: |
+| 9 / 9 / 9 / 9 | Idle | 8.7 KiB | 30.0 |
+| 9 | Combat | 51.7 KiB | 29.8 |
+| 9 / 9 / 9 / 9 | Combat | 57.6 KiB | 30.0 |
+| 9 / 9 / 9 / 9 | Defeat burst | 65.7 KiB | 30.0 |
+| 9 / 9 / 8 / 8, maximum asteroid density | Combat | 86.0 KiB | 28.9 |
+
+The mixed case peaked at 37.9 KiB for Sector 9 recipients and 86.0 KiB for Sector 8 recipients. Every sample fit within the 128 KiB limit. Sampled outbound queues were empty. The 95th percentile gap between frames was at most 51.1 ms across all cases. Sustained combat and internet pacing remain open for Slice 6.
 
 ## Shortcut playtest
 

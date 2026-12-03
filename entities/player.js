@@ -467,7 +467,7 @@ export class Player {
         return applied;
     }
 
-    initializeNPCLevel(targetLevel, random = Math.random) {
+    initializeNPCLevel(targetLevel, random = Math.random, capsuleBudget = null) {
         if (!this.isNPC || this.level !== 0 || this.totalXP !== 0 || this.pendingLevelUps !== 0) return false;
         const normalizedLevel = Math.max(1, Math.floor(Number(targetLevel) || 1));
         this.maxHP = BASE_PLAYER_HP + (this.isNPC ? 0 : HUMAN_STARTING_HP_BONUS);
@@ -475,7 +475,7 @@ export class Player {
         this.addXP(this.getLevelThreshold(normalizedLevel));
         this.resolveNPCLevelUps(random);
         if (this.level !== normalizedLevel || this.pendingLevelUps !== 0) return false;
-        this.applyNPCCapsuleBudget(Math.max(0, this.level - 3), random);
+        this.applyNPCCapsuleBudget(capsuleBudget ?? Math.max(0, this.level - 3), random);
         return true;
     }
 

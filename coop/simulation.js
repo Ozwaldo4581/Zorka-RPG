@@ -55,7 +55,7 @@ export function createCoopSimulation({ now } = {}) {
             for (const [pilot, camera] of game.coopCameras) camera.follow(pilot);
         },
         maintainWorld() {
-            game.reconcileExperimentalNPCRespawns();
+            game.reconcileExperimentalWorldRespawns();
         },
         expire(id) {
             const pilot = activePilots.get(id);

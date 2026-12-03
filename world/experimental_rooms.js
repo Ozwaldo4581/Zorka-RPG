@@ -36,6 +36,7 @@ export const SECTOR_9_BBG_ENCOUNTER = Object.freeze({
     nativeHeight: 1536,
     scale: 2,
     baseNpcLevel: 20,
+    capsuleBudget: 29, // Original Adventure budget: NPC level 20 plus sector 9.
     npcAggressionLevel: 1,
     anchors: Object.freeze([
         Object.freeze({ id: 'bbg-node-top', sourceX: 514, sourceY: 193, label: 'Top' }),

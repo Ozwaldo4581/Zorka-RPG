@@ -13,7 +13,7 @@ const shipFields = [
 ];
 const shipFlags = [
     'isNPC', 'isDead', 'isEliminated', 'hasForcefield', 'isSpecter', 'isExperimentalFleeingNPC',
-    'isMartian', 'isCyborg', 'isDimensionX', 'isEventHorizon', 'scrapMagnetActive'
+    'isMartian', 'isCyborg', 'isDimensionX', 'isEventHorizon', 'scrapMagnetActive', 'isSector9BBGEncounterNPC'
 ];
 const pilotFields = [
     'shieldRechargeDelay', 'respawnTimer', 'activeGun', 'equippedPrimaryGun', 'weaponStreamCounts',
@@ -141,6 +141,10 @@ export function playAdventureEvent(game, event, pilot) {
     const local = event.pilot === -pilot.pilot;
     if (event.type === 'shortcut') {
         if (local) game.showExperimentalObjectiveMessage(event.message);
+        return;
+    }
+    if (event.type === 'bbg-defeated') {
+        if (pilot.roomId === event.roomId) game.showExperimentalObjectiveMessage(event.message);
         return;
     }
     if (event.type === 'death') {
