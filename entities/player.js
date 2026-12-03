@@ -1493,7 +1493,10 @@ export class Player {
             }
         }
         if ((worldRules?.usesRooms && this.npcTarget?.roomId !== this.roomId)
-            || this.npcTarget?.isTargetable?.() === false) this.npcTarget = null;
+            || this.npcTarget?.isTargetable?.() === false
+            || (this.npcTarget instanceof Player && isTargetCandidate && !isTargetCandidate(this.npcTarget))) {
+            this.npcTarget = null;
+        }
         if (this.isFixedPositionNPC) {
             this.vx = 0;
             this.vy = 0;

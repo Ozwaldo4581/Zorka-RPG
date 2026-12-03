@@ -268,6 +268,7 @@ test('ray corridor is wrap-aware and chooses first hit with stable tie behavior'
     const offAxisNear = { x: 80, y: 120, radius: 10 };
     const behind = { x: WORLD_WIDTH - 100, y: 100, radius: 100 };
     const fakeGame = {
+        isValidAimLockTarget: () => true,
         getAimLockCandidates: () => [
             { entity: centeredFar, stableIndex: 0 },
             { entity: offAxisNear, stableIndex: 1 },
