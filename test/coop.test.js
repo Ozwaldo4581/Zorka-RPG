@@ -298,3 +298,25 @@ test('large co-op snapshots stop at the byte cap and resume with fresh state', a
     socket.send(JSON.stringify({ type: 'ack', tick: received[1].tick }));
     assert.ok(JSON.parse((await next)[0]).world.step > latestStep);
 });
+
+test('projectile draw poses blend by snapshot ID and skip new or detonated shots', () => {
+    const motion = createCoopShipMotion();
+    const primary = { id: 10, x: 0, y: 0, rotation: 0, roomId: 'sector1' };
+    const missile = { id: 11, x: 0, y: 10, rotation: 0, roomId: 'sector1', isMissile: true };
+    const nextPrimary = { ...primary, x: 40 };
+    const nextMissile = { ...missile, x: 48, rotation: Math.PI / 2 };
+    const newShot = { ...primary, id: 12, x: 100 };
+    motion.updateProjectiles([primary, missile], [nextMissile, nextPrimary, newShot], 40, 100);
+
+    assert.equal(motion.pose(nextPrimary, 120).x, 20);
+    assert.deepEqual(motion.pose(nextMissile, 120), { x: 24, y: 10, rotation: Math.PI / 4 });
+    assert.equal(nextMissile.x, 48);
+    assert.equal(motion.pose(newShot, 120), newShot);
+
+    const detonated = { ...nextMissile, hasDetonated: true };
+    motion.updateProjectiles([nextMissile, nextPrimary], [detonated], 33, 133);
+    assert.equal(motion.pose(detonated, 140), detonated);
+    const afterGap = { ...nextPrimary, x: 220 };
+    motion.updateProjectiles([nextPrimary], [afterGap], 125, 258);
+    assert.equal(motion.pose(afterGap, 265), afterGap);
+});

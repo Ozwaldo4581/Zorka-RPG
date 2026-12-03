@@ -6290,7 +6290,11 @@ export class Game {
         );
         visible(source('asteroids', this.asteroids)).forEach(a => a.draw(ctx, this.assets, camera));
         visible(source('hazards', this.hazards)).forEach(h => h.draw(ctx, this.assets, camera));
-        visible(source('projectiles', this.projectiles)).forEach(p => p.draw(ctx, this.assets, camera));
+        visible(source('projectiles', this.projectiles)).forEach(p => {
+            const pose = this.coopProjectilePose?.(p);
+            const projectile = pose && pose !== p ? Object.assign(Object.create(p), pose) : p;
+            projectile.draw(ctx, this.assets, camera);
+        });
         const drawPrimaryAmmo = this.hud.drawPrimaryAmmo.bind(this.hud);
         visible(source('players', this.players)).forEach(p => {
             if (!p.isDead && !p.isEliminated) {
