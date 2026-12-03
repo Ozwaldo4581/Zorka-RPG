@@ -1,6 +1,6 @@
 import { SNAPSHOT_INTERVAL_MS } from './protocol.js';
 
-// These poses are used only to draw ships and their aim-lock outlines.
+// These poses are used only to draw ships, projectiles, and aim-lock outlines.
 const RESET_GAP_MS = 100;
 const MAX_BLEND_DISTANCE = 180;
 const AIM_PREVIEW_MS = 200;
@@ -27,6 +27,16 @@ export function createCoopShipMotion() {
         };
     }
 
+    function blendTo(entity, previous, gap, now) {
+        const from = pose(previous, now);
+        const angle = entity.rotation - from.rotation;
+        blends.set(entity, {
+            x: from.x, y: from.y, rotation: from.rotation,
+            turn: Math.atan2(Math.sin(angle), Math.cos(angle)), start: now,
+            duration: Math.max(SNAPSHOT_INTERVAL_MS, Math.min(gap, 50))
+        });
+    }
+
     return {
         pose,
         update(previousShips, ships, local, gap, now) {
@@ -38,13 +48,19 @@ export function createCoopShipMotion() {
                     || previous.isDead || ship.isDead || previous.isEliminated || ship.isEliminated
                     || Math.hypot(ship.x - previous.x, ship.y - previous.y) > MAX_BLEND_DISTANCE) continue;
 
-                const from = pose(previous, now);
-                const angle = ship.rotation - from.rotation;
-                blends.set(ship, {
-                    x: from.x, y: from.y, rotation: from.rotation,
-                    turn: Math.atan2(Math.sin(angle), Math.cos(angle)), start: now,
-                    duration: Math.max(SNAPSHOT_INTERVAL_MS, Math.min(gap, 50))
-                });
+                blendTo(ship, previous, gap, now);
+            }
+        },
+        updateProjectiles(previousProjectiles, projectiles, gap, now) {
+            if (gap > RESET_GAP_MS) return;
+            const previousById = new Map(previousProjectiles.map(projectile => [projectile.id, projectile]));
+            for (const projectile of projectiles) {
+                if (projectile.isTentacle || projectile.isOrbital || projectile.isDecoy
+                    || projectile.isUtilityEventHorizon || projectile.hasDetonated || projectile.isRemoved) continue;
+                const previous = previousById.get(projectile.id);
+                if (!previous || previous.roomId !== projectile.roomId
+                    || previous.hasDetonated || previous.isRemoved) continue;
+                blendTo(projectile, previous, gap, now);
             }
         },
         previewAim(ship, heading, now = performance.now()) {

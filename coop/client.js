@@ -89,6 +89,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         if (game.coopViewActive) {
             game.coopViewActive = false;
             game.coopShipPose = undefined;
+            game.coopProjectilePose = undefined;
             shipMotion = undefined;
             game.coopShopVisible = false;
             game.returnToMenu();
@@ -191,6 +192,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 startAdventureView(game);
                 shipMotion = createCoopShipMotion();
                 game.coopShipPose = shipMotion.pose;
+                game.coopProjectilePose = shipMotion.pose;
                 lastSnapshotAt = -Infinity;
                 lastEvent = message.world.events.at(-1)?.sequence || 0;
                 shopKey = null;
@@ -207,9 +209,11 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 frame = message.world;
                 tick = message.tick;
                 const previousShips = game.players;
+                const previousProjectiles = game.projectiles;
                 const pilot = applyAdventureView(game, frame);
                 const now = performance.now();
                 shipMotion.update(previousShips, game.players, pilot, now - lastSnapshotAt, now);
+                shipMotion.updateProjectiles(previousProjectiles, game.projectiles, now - lastSnapshotAt, now);
                 if (pilot?.isDead) shipMotion.clearAim();
                 lastSnapshotAt = now;
                 if (pilot) {
