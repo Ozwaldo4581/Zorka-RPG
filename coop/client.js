@@ -195,7 +195,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 const now = performance.now();
                 shipMotion.update(previousShips, game.players, pilot, now - lastSnapshotAt, now);
                 shipMotion.updateProjectiles(previousProjectiles, game.projectiles, now - lastSnapshotAt, now);
-                if (pilot?.isDead) shipMotion.clearAim();
                 lastSnapshotAt = now;
                 if (pilot) {
                     for (const event of frame.events) {
@@ -246,6 +245,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         const point = game.getDesignPoint(event);
         const x = point.x - DESIGN_WIDTH / 2;
         const y = point.y - DESIGN_HEIGHT / 2;
+        // Keep sending the pointer heading so the host can use it when the lock clears.
         aim = Math.atan2(y, x);
         if (event.pointerType === 'mouse' && game.p1ControlMode === 'KEYBOARD'
             && document.activeElement === canvas && document.hasFocus()) {

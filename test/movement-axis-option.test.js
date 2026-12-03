@@ -70,6 +70,11 @@ function assertVelocityChange(player, previous, expected) {
         `expected Δvy ${expected[1]}, got ${player.vy - previous.vy}`);
 }
 
+function assertFacing(player, expected) {
+    const delta = player.rotation - expected;
+    assert.ok(Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) < 1e-9);
+}
+
 test('Absolute keyboard thrust stays on world axes through mouse lock, release and invalidation', () => {
     for (const [keys, expected] of [
         [{ KeyW: true }, [0, -16]],
@@ -79,6 +84,7 @@ test('Absolute keyboard thrust stays on world axes through mouse lock, release a
         const target = { x: 100, y: 200, radius: 10 };
         const update = ({ m2Held = false, m2Released = false, targetIsValid = () => true, locked = false } = {}) => {
             const { vx, vy } = player;
+            const facing = locked ? Math.atan2(target.y - player.y, target.x - player.x) + Math.PI / 2 : Math.PI / 2;
             updateKeyboard(player, {
                 keys,
                 dt: 0.01,
@@ -87,7 +93,7 @@ test('Absolute keyboard thrust stays on world axes through mouse lock, release a
                 targetIsValid
             });
             assertVelocityChange(player, { vx, vy }, expected);
-            assert.equal(player.rotation, Math.PI / 2);
+            assertFacing(player, facing);
             assert.equal(player.aimLockActive, locked);
         };
 
@@ -100,20 +106,22 @@ test('Absolute keyboard thrust stays on world axes through mouse lock, release a
     }
 });
 
-test('Newtonian keyboard thrust uses the facing from mouse aim with or without a lock', () => {
-    const player = new Player(100, 100);
-    const target = { x: 100, y: 200, radius: 10 };
-    const update = (mouse, expectedRotation, expectedThrust, locked) => {
-        const { vx, vy } = player;
-        updateKeyboard(player, { keys: { KeyW: true, KeyD: true }, mouse });
-        assertVelocityChange(player, { vx, vy }, expectedThrust);
-        assert.equal(player.rotation, expectedRotation);
-        assert.equal(player.aimLockActive, locked);
-    };
+test('Newtonian keyboard thrust uses manual facing unlocked and all target-facing axes while locked', () => {
+    const unlocked = new Player(100, 100);
+    updateKeyboard(unlocked, { keys: { KeyW: true, KeyD: true }, mouse: { x: 1500, y: 540 } });
+    assertVelocityChange(unlocked, { vx: 0, vy: 0 }, [160, 160]);
+    assertFacing(unlocked, Math.PI / 2);
 
-    update({ x: 1500, y: 540 }, Math.PI / 2, [160, 160], false);
-    player.beginAimLock(target);
-    update({ x: 420, y: 540, m2Held: true }, 3 * Math.PI / 2, [-160, -160], true);
+    for (const [key, impulse] of [
+        ['KeyW', [0, 160]], ['KeyS', [0, -160]], ['KeyA', [160, 0]], ['KeyD', [-160, 0]]
+    ]) {
+        const player = new Player(100, 100);
+        player.beginAimLock({ x: 100, y: 200, radius: 10 });
+        updateKeyboard(player, { keys: { [key]: true }, mouse: { x: 420, y: 540, m2Held: true } });
+        assertVelocityChange(player, { vx: 0, vy: 0 }, impulse);
+        assertFacing(player, Math.PI);
+        assert.equal(player.aimLockActive, true);
+    }
 });
 
 test('both controller branches honor the movement setting through every LT lock transition', () => {
@@ -152,7 +160,7 @@ test('both controller branches honor the movement setting through every LT lock 
                 });
                 const axes = mode === MOVEMENT_AXIS_MODE.ABSOLUTE ? [0.25, -0.75] : newtonianAxes;
                 assertVelocityChange(player, { vx, vy }, axes.map(axis => axis * impulse));
-                assert.ok(Math.abs(player.rotation - rotation) < 1e-10);
+                assertFacing(player, rotation);
                 assert.equal(player.lockedAimTarget, locked ? target : null);
             };
             const aimTargetRight = () => {

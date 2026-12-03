@@ -10,11 +10,11 @@ Zorka-RPG is a top-down Newtonian space shooter with persistent character/ship p
 
 ### Flight is a skill
 
-Movement has inertia. Thrust is aim-relative; counter-thrust and braking are meaningful decisions. Players should learn spacing, angles, momentum and aim instead of fighting the controls. Preserve clear feedback and responsive input across supported input devices. Abilities may deliberately modify the flight rules, but should do so explicitly rather than undermining the shared physical model.
+Movement has inertia. Absolute thrust uses world axes. Newtonian thrust follows the ship’s current facing. Counter-thrust and braking are meaningful decisions. Players should learn spacing, angles, momentum and aim instead of fighting the controls. Preserve clear feedback and responsive input across supported input devices. Abilities may deliberately modify the flight rules, but should do so explicitly rather than undermining the shared physical model.
 
 ### Combat is tactical and readable
 
-Danger comes from enemy ships, hazards and lethal asteroid cover. Positioning, shields, HP recovery, owner-specific aim locks, ammunition and reloads should remain understandable. Weapon families have distinct behavior and cadence; firing and reload restrictions must communicate meaningful choices. Feedback should distinguish hits, shield loss, damage, destruction and rewards without obscuring action.
+Danger comes from enemy ships, hazards and lethal asteroid cover. Positioning, shields, HP recovery, owner-specific aim locks, ammunition and reloads should remain understandable. A valid lock turns the ship toward its target as both move. Manual aim resumes when the lock clears. Weapon families have distinct behavior and cadence; firing and reload restrictions must communicate meaningful choices. Feedback should distinguish hits, shield loss, damage, destruction and rewards without obscuring action.
 
 ### Progression gives combat a purpose
 

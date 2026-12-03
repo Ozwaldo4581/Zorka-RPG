@@ -751,6 +751,17 @@ export class Player {
         return null;
     }
 
+    updateAimLockFacing(isTargetValid, wrap = true) {
+        const target = this.resolveAimLock(isTargetValid);
+        if (!target) return false;
+
+        const delta = wrap
+            ? nearestWrappedDisplacement(this.x, this.y, target.x, target.y)
+            : { x: target.x - this.x, y: target.y - this.y };
+        if (Math.hypot(delta.x, delta.y) > 2) this.rotation = Math.atan2(delta.y, delta.x) + Math.PI / 2;
+        return true; // A nearby target still owns facing even when its bearing is unstable.
+    }
+
     handleGamepadPowerUpIntents(gamepad, allowCapsuleConsumption = true) {
         const pressed = [0, 1, 2, 3].map(index => Boolean(gamepad?.buttons?.[index]?.pressed));
         const justPressed = pressed.map((value, index) => value && !this.faceButtonState[index]);
@@ -1024,10 +1035,9 @@ export class Player {
                 worldRules, isNPCTargetCandidate
             );
         } else if (pilotIntent) {
-            const target = this.resolveAimLock(isAimTargetValid);
-            const heading = target && pilotIntent.controller
-                ? Math.atan2(target.y - this.y, target.x - this.x) : pilotIntent.aim;
-            if (Number.isFinite(heading)) this.rotation = heading + Math.PI / 2;
+            if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap) && Number.isFinite(pilotIntent.aim)) {
+                this.rotation = pilotIntent.aim + Math.PI / 2;
+            }
             const x = pilotIntent.strafe || 0;
             const y = pilotIntent.forward || 0;
             if (x || y) {
@@ -1045,13 +1055,7 @@ export class Player {
                 const lsY = gp.axes[1];
                 const deadzone = 0.15;
 
-                const aimTarget = this.resolveAimLock(isAimTargetValid);
-                if (aimTarget) {
-                    const delta = worldRules?.wrap === false
-                        ? { x: aimTarget.x - this.x, y: aimTarget.y - this.y }
-                        : nearestWrappedDisplacement(this.x, this.y, aimTarget.x, aimTarget.y);
-                    if (Math.hypot(delta.x, delta.y) > 2) this.rotation = Math.atan2(delta.y, delta.x) + Math.PI / 2;
-                } else {
+                if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap)) {
                     const rsX = gp.axes[2];
                     const rsY = gp.axes[3];
                     if (Math.abs(rsX) > deadzone || Math.abs(rsY) > deadzone) {
@@ -1080,21 +1084,12 @@ export class Player {
 
                 if (!touchIntent?.preserveAimLock && (mouse.m2Released || !mouse.m2Held)) this.clearAimLock();
 
-                const aimTarget = this.resolveAimLock(isAimTargetValid);
-                const usesRelativeMouseAim = Boolean(aimTarget && mouse.m2Held && !touchIntent?.preserveAimLock);
-                if (usesRelativeMouseAim || !aimTarget) {
+                if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap)) {
                     const dx = mouse.x - anchorX;
                     const dy = mouse.y - (DESIGN_HEIGHT / 2);
                     const mouseDeadzone = 2;
                     if (Math.abs(dx) > mouseDeadzone || Math.abs(dy) > mouseDeadzone || mouse.clicked) {
                         this.rotation = Math.atan2(dy, dx) + Math.PI / 2;
-                    }
-                } else {
-                    const delta = worldRules?.wrap === false
-                        ? { x: aimTarget.x - this.x, y: aimTarget.y - this.y }
-                        : nearestWrappedDisplacement(this.x, this.y, aimTarget.x, aimTarget.y);
-                    if (Math.hypot(delta.x, delta.y) > 2) {
-                        this.rotation = Math.atan2(delta.y, delta.x) + Math.PI / 2;
                     }
                 }
                 const inputX = Number(Boolean(keys['KeyD'])) - Number(Boolean(keys['KeyA']));
@@ -1131,13 +1126,7 @@ export class Player {
                 const lsY = gp.axes[1];
                 const deadzone = 0.15;
 
-                const aimTarget = this.resolveAimLock(isAimTargetValid);
-                if (aimTarget) {
-                    const delta = worldRules?.wrap === false
-                        ? { x: aimTarget.x - this.x, y: aimTarget.y - this.y }
-                        : nearestWrappedDisplacement(this.x, this.y, aimTarget.x, aimTarget.y);
-                    if (Math.hypot(delta.x, delta.y) > 2) this.rotation = Math.atan2(delta.y, delta.x) + Math.PI / 2;
-                } else {
+                if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap)) {
                     const rsX = gp.axes[2];
                     const rsY = gp.axes[3];
                     if (Math.abs(rsX) > deadzone || Math.abs(rsY) > deadzone) {
