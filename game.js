@@ -1,7 +1,9 @@
 import { drawExplosionEffect, drawFloatingTextEffect } from './ui/adventure_effects.js';
 import { bindCoopMenu } from './coop/client.js';
 import { Player } from './entities/player.js';
-import { Spraak, SPRAAK_CONTACT_DAMAGE, SPRAAK_ENTITY_TYPE, SPRAAK_SPAWN_CHANCE } from './entities/spraak.js';
+import {
+    Spraak, SPRAAK_CONTACT_DAMAGE, SPRAAK_DISPOSITION, SPRAAK_ENTITY_TYPE, SPRAAK_SPAWN_CHANCE
+} from './entities/spraak.js';
 import { Asteroid } from './entities/asteroid.js';
 import { SpaceDebris, Satellite } from './entities/hazards.js';
 import { Projectile } from './entities/projectile.js';
@@ -895,7 +897,7 @@ export class Game {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL
             || !(asteroid instanceof Asteroid) || asteroid.size !== 'large'
             || random() >= SPRAAK_SPAWN_CHANCE) return null;
-        return Game.prototype.spawnSpraak.call(this, asteroid);
+        return Game.prototype.spawnSpraak.call(this, asteroid, null, random);
     }
 
     spawnSpraak(anchor, level = null, random = Math.random) {
@@ -913,11 +915,21 @@ export class Game {
             x: anchor.x + Math.cos(heading) * distance, y: anchor.y + Math.sin(heading) * distance
         });
         let position = positionAt(angle);
-        if (room?.roomNumber > 1) {
+        const defensive = spraak.disposition === SPRAAK_DISPOSITION.DEFENSIVE;
+        if (room?.roomNumber > 1 || (room && defensive)) {
             const positions = Array.from({ length: 8 }, (_, index) => positionAt(angle + index * Math.PI / 4));
-            position = positions.find(point => isExperimentalSpawnClear(room, point, spraak.radius))
-                ?? Game.prototype.findExperimentalSpawn.call(this, spraak.radius, [], room.id, { requireValid: true });
-            if (!position) return null;
+            const clearOfWalls = point => isExperimentalSpawnClear(room, point, spraak.radius);
+            if (defensive) {
+                const rocks = Game.prototype.getExperimentalAreaEntities.call(this, room.id, 'asteroids');
+                position = positions.find(point => (!room.bounds || clearOfWalls(point)) && rocks.every(rock =>
+                    rock.isDestroyed || rock.size === 'small'
+                    || Math.hypot(point.x - rock.x, point.y - rock.y) >= spraak.radius + rock.radius)) ?? position;
+            }
+            if (room.roomNumber > 1 && !clearOfWalls(position)) {
+                position = positions.find(clearOfWalls)
+                    ?? Game.prototype.findExperimentalSpawn.call(this, spraak.radius, [], room.id, { requireValid: true });
+                if (!position) return null;
+            }
         }
         Object.assign(spraak, position);
         spraak.id = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
@@ -4345,11 +4357,10 @@ export class Game {
                 Game.prototype.removeExpiredSpaceDebris.call(this, hazard);
             }
         }
-        if (worldRules.usesRooms) this.resolveExperimentalEntityWalls({
-            asteroids: simulationAsteroids,
-            hazards: simulationHazards
-        });
-        else if (worldRules.bounded) {
+        if (worldRules.usesRooms) {
+            this.resolveExperimentalEntityWalls({ asteroids: simulationAsteroids, hazards: simulationHazards });
+            Game.prototype.resolveDefensiveSpraakContacts.call(this, experimentalActivity, dt);
+        } else if (worldRules.bounded) {
             Game.prototype.resolveBoundedBodies.call(
                 this, simulationAsteroids, simulationHazards, worldRules.room
             );
@@ -4731,6 +4742,17 @@ export class Game {
         return collided;
     }
 
+    resolveDefensiveSpraakContacts(activity, dt) {
+        for (const roomId of activity.areaIds) {
+            const asteroids = Game.prototype.getExperimentalActivityAreaEntities.call(this, activity, roomId, 'asteroids');
+            const players = Game.prototype.getExperimentalActivityAreaEntities.call(this, activity, roomId, 'players');
+            for (const spraak of players) {
+                if (spraak.disposition !== SPRAAK_DISPOSITION.DEFENSIVE || spraak.isDead || spraak.isEliminated) continue;
+                if (spraak.resolveDefensiveAsteroidContacts(asteroids, dt)) this.resolveExperimentalSlide(spraak);
+            }
+        }
+    }
+
     resolveExperimentalEntityWalls(simulationEntities = null) {
         const fallbackRoom = this.experimentalRooms[0];
         if (!fallbackRoom) return;
@@ -5079,10 +5101,16 @@ export class Game {
             && Game.prototype.isShipDamageSource.call(this, killer);
 
         if (result.shieldsConsumed > 0 || result.hpLost > 0) {
+            const provokable = !result.died && player.entityType === SPRAAK_ENTITY_TYPE;
+            const attacker = provokable || this.onCoopPresentationEvent
+                ? Game.prototype.resolveCombatParticipant.call(this, killer) : null;
+            if (provokable) {
+                player.provoke(attacker, this.players);
+            }
             this.onCoopPresentationEvent?.({
                 type: 'damage', pilot: player.isNPC ? null : player.id, npc: player.isNPC,
                 combat: isNPCShipHit || (!player.isNPC && Game.prototype.isNPCDamageSource.call(this, killer)),
-                attacker: Game.prototype.resolveCombatParticipant.call(this, killer)?.id,
+                attacker: attacker?.id,
                 x: player.x, y: player.y, roomId: player.roomId,
                 shield: result.shieldsConsumed > 0, hull: result.hpLost > 0
             });
