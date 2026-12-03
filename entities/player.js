@@ -28,6 +28,30 @@ export const SPECTER_WANDER_RETARGET_MIN_TIME = 0.25;
 export const SPECTER_WANDER_RETARGET_MAX_TIME = 0.85;
 export const SPECTER_WANDER_TURN_MIN_ANGLE = Math.PI / 6;
 export const SPECTER_WANDER_TURN_MAX_ANGLE = Math.PI / 2;
+const NPC_ATTACK_PATTERNS = [
+    { name: 'DIRECT', upperBound: 0.45 },
+    { name: 'ORBIT', upperBound: 0.65 },
+    { name: 'STRAFE', upperBound: 0.85 },
+    { name: 'HIT_AND_RUN', upperBound: 1 }
+];
+const NPC_ATTACK_PATTERN_MIN_TIME = 4.5;
+const NPC_ATTACK_PATTERN_TIME_VARIANCE = 2;
+const NPC_HIT_AND_RUN_MIN_TIME = 8;
+const NPC_HIT_AND_RUN_APPROACH_DISTANCE = 450;
+const NPC_HIT_AND_RUN_PHASE_DURATIONS = { ENGAGE: 1.25, DISENGAGE: 1.4, REPOSITION: 0.8 };
+const NPC_LATERAL_ATTACKS = {
+    ORBIT: { preferredDistance: 375, speedFraction: 0.45 },
+    STRAFE: { preferredDistance: 325, speedFraction: 0.35 },
+    REPOSITION: { preferredDistance: 650, speedFraction: 0.35 }
+};
+const NPC_STRAFE_DIRECTION_TIME = 2;
+const NPC_ATTACK_RADIAL_SPEED_FRACTION = 0.7;
+const NPC_ATTACK_VELOCITY_RESPONSE = 3;
+export const NPC_TACTICAL_LOCK_CHANCE = 0.2;
+export const NPC_TACTICAL_LOCK_MIN_DURATION = 1;
+const NPC_TACTICAL_LOCK_DURATION_VARIANCE = 0.75;
+const NPC_TACTICAL_LOCK_MIN_INTERVAL = 4;
+const NPC_TACTICAL_LOCK_INTERVAL_VARIANCE = 3;
 export const SPAWN_IMMUNITY_DURATION = 1;
 export const EXPERIMENTAL_RESPAWN_PHASE_DURATION = 3;
 export const MAX_STACKABLE_WEAPON_STREAMS = 3;
@@ -195,6 +219,15 @@ export class Player {
         this.npcBehaviorTimer = 0;
         this.npcBehaviorState = 'NORMAL'; // NORMAL, FLEE, NO_FIRE
         this.npcWanderAngle = Math.random() * Math.PI * 2;
+        this.npcAlwaysAggressive = false;
+        this.npcAttackPattern = 'DIRECT';
+        this.npcAttackPatternTimer = 0;
+        this.npcAttackDirection = 1;
+        this.npcStrafeDirectionTimer = 0;
+        this.npcHitAndRunPhase = 'APPROACH';
+        this.npcHitAndRunTimer = 0;
+        this.npcTacticalLockTimer = 0;
+        this.npcTacticalLockCheckTimer = 0;
     }
 
     // Randomly picks a new aggression and accuracy level.
@@ -694,6 +727,7 @@ export class Player {
 
     clearAimLock() {
         this.lockedAimTarget = null;
+        this.npcTacticalLockTimer = 0;
     }
 
     resetControllerAimLock(requireRelease = false) {
@@ -968,6 +1002,7 @@ export class Player {
         hazards = [],
         isAimTargetValid = null,
         isNPCTargetCandidate = null,
+        usesNPCCombatPatterns = false,
         allowTransformations = true,
         worldRules = null,
         touchIntent = null,
@@ -1032,7 +1067,7 @@ export class Player {
         if (this.isNPC) {
             this.updateNPC(
                 dt, others, asteroids, (f) => { fx = f.x; fy = f.y; }, hazards,
-                worldRules, isNPCTargetCandidate
+                worldRules, isNPCTargetCandidate, { usesNPCCombatPatterns, isAimTargetValid }
             );
         } else if (pilotIntent) {
             if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap) && Number.isFinite(pilotIntent.aim)) {
@@ -1451,7 +1486,91 @@ export class Player {
         });
     }
 
-    updateNPC(dt, others, asteroids, setForce, hazards = [], worldRules = null, isTargetCandidate = null) {
+    updateNPCAttackPattern(dt, distance) {
+        this.npcAttackPatternTimer -= dt;
+        const canChangePattern = this.npcAttackPattern !== 'HIT_AND_RUN' || this.npcHitAndRunPhase === 'APPROACH';
+        if (this.npcAttackPatternTimer <= 0 && canChangePattern) {
+            const roll = Math.random();
+            this.npcAttackPattern = NPC_ATTACK_PATTERNS.find(pattern => roll < pattern.upperBound)?.name || 'DIRECT';
+            const minimumTime = this.npcAttackPattern === 'HIT_AND_RUN'
+                ? NPC_HIT_AND_RUN_MIN_TIME : NPC_ATTACK_PATTERN_MIN_TIME;
+            this.npcAttackPatternTimer = minimumTime + Math.random() * NPC_ATTACK_PATTERN_TIME_VARIANCE;
+            if (this.npcAttackPattern !== 'DIRECT') this.npcAttackDirection = Math.random() < 0.5 ? -1 : 1;
+            this.npcStrafeDirectionTimer = NPC_STRAFE_DIRECTION_TIME;
+            this.npcHitAndRunPhase = 'APPROACH';
+            this.npcHitAndRunTimer = 0;
+        }
+
+        if (this.npcAttackPattern === 'STRAFE') {
+            this.npcStrafeDirectionTimer -= dt;
+            if (this.npcStrafeDirectionTimer <= 0) {
+                this.npcAttackDirection *= -1;
+                this.npcStrafeDirectionTimer += NPC_STRAFE_DIRECTION_TIME;
+            }
+        }
+        if (this.npcAttackPattern === 'HIT_AND_RUN') this.updateNPCHitAndRun(dt, distance);
+        return this.npcAttackPattern;
+    }
+
+    updateNPCHitAndRun(dt, distance) {
+        if (this.npcHitAndRunPhase === 'APPROACH') {
+            if (distance > NPC_HIT_AND_RUN_APPROACH_DISTANCE) return;
+            this.npcHitAndRunPhase = 'ENGAGE';
+        } else {
+            this.npcHitAndRunTimer -= dt;
+            if (this.npcHitAndRunTimer > 0) return;
+            if (this.npcHitAndRunPhase === 'ENGAGE') this.npcHitAndRunPhase = 'DISENGAGE';
+            else if (this.npcHitAndRunPhase === 'DISENGAGE') this.npcHitAndRunPhase = 'REPOSITION';
+            else this.npcHitAndRunPhase = 'APPROACH';
+        }
+        this.npcHitAndRunTimer = NPC_HIT_AND_RUN_PHASE_DURATIONS[this.npcHitAndRunPhase] ?? 0;
+    }
+
+    getNPCLateralAttackForce(dx, dy, distance, { preferredDistance, speedFraction }, maxForce) {
+        if (distance <= Number.EPSILON || maxForce <= 0) return { x: 0, y: 0 };
+        const x = dx / distance;
+        const y = dy / distance;
+        const shipSpeed = this.getNormalShipSpeedCap();
+        const radialLimit = shipSpeed * NPC_ATTACK_RADIAL_SPEED_FRACTION;
+        const radialSpeed = Math.max(-radialLimit, Math.min(radialLimit, distance - preferredDistance));
+        const lateralSpeed = shipSpeed * speedFraction * this.npcAttackDirection;
+        // Steer relative to the target so the orbit or pass remains stable as both ships drift.
+        const vx = (this.npcTarget.vx ?? 0) + x * radialSpeed - y * lateralSpeed;
+        const vy = (this.npcTarget.vy ?? 0) + y * radialSpeed + x * lateralSpeed;
+        const fx = (vx - this.vx) * NPC_ATTACK_VELOCITY_RESPONSE;
+        const fy = (vy - this.vy) * NPC_ATTACK_VELOCITY_RESPONSE;
+        const weight = Math.min(1, maxForce / (Math.hypot(fx, fy) || 1));
+        return { x: fx * weight, y: fy * weight };
+    }
+
+    updateNPCTacticalLock(dt, canLock, isAimTargetValid, wrap) {
+        if (!canLock || !isAimTargetValid) {
+            if (this.aimLockActive) this.clearAimLock();
+            return false;
+        }
+
+        this.npcTacticalLockCheckTimer -= dt;
+        if (this.aimLockActive) {
+            this.npcTacticalLockTimer -= dt;
+            if (this.npcTacticalLockTimer <= 0 || this.lockedAimTarget !== this.npcTarget) {
+                this.clearAimLock();
+                return false;
+            }
+            return this.updateAimLockFacing(isAimTargetValid, wrap);
+        }
+
+        if (this.npcTacticalLockCheckTimer > 0) return false;
+        this.npcTacticalLockCheckTimer = NPC_TACTICAL_LOCK_MIN_INTERVAL + Math.random() * NPC_TACTICAL_LOCK_INTERVAL_VARIANCE;
+        if (Math.random() >= NPC_TACTICAL_LOCK_CHANCE || !isAimTargetValid(this.npcTarget)) return false;
+        if (!this.beginAimLock(this.npcTarget)) return false;
+        this.npcTacticalLockTimer = NPC_TACTICAL_LOCK_MIN_DURATION + Math.random() * NPC_TACTICAL_LOCK_DURATION_VARIANCE;
+        return this.updateAimLockFacing(isAimTargetValid, wrap);
+    }
+
+    updateNPC(dt, others, asteroids, setForce, hazards = [], worldRules = null, isTargetCandidate = null, {
+        usesNPCCombatPatterns = false,
+        isAimTargetValid = null
+    } = {}) {
         const effectiveThrust = this.getEffectiveThrust();
         if (this.isDummy) {
             setForce({ x: 0, y: 0 });
@@ -1459,6 +1578,7 @@ export class Player {
         }
         if (worldRules?.usesRooms && worldRules.hasHumanInArea?.(this.roomId) === false) {
             this.npcTarget = null;
+            if (this.aimLockActive) this.clearAimLock();
             this.shouldFire = false;
             this.isThrusting = false;
             setForce({ x: 0, y: 0 });
@@ -1493,7 +1613,11 @@ export class Player {
             }
         }
         if ((worldRules?.usesRooms && this.npcTarget?.roomId !== this.roomId)
-            || this.npcTarget?.isTargetable?.() === false) this.npcTarget = null;
+            || this.npcTarget?.isTargetable?.() === false
+            || this.npcTarget?.isDestroyed
+            || (this.npcTarget instanceof Player && isTargetCandidate && !isTargetCandidate(this.npcTarget))) {
+            this.npcTarget = null;
+        }
         if (this.isFixedPositionNPC) {
             this.vx = 0;
             this.vy = 0;
@@ -1502,7 +1626,7 @@ export class Player {
         }
 
         // Personality/Behavior state transitions
-        if (!this.isExperimentalFleeingNPC && this.npcBehaviorTimer <= 0) {
+        if (!this.isExperimentalFleeingNPC && !this.npcAlwaysAggressive && this.npcBehaviorTimer <= 0) {
             if (this.aggressionLevel === 1) { // Timmy
                 // 30% chance to flee for 2-4 seconds
                 if (Math.random() < 0.3 && this.npcBehaviorState === 'NORMAL') {
@@ -1555,7 +1679,7 @@ export class Player {
             });
 
             // Priority 2: Hazards (if no players in range)
-            if (!this.npcTarget && !this.isExperimentalFleeingNPC) {
+            if (!this.npcTarget && !this.isExperimentalFleeingNPC && !this.isSector9BBGEncounterNPC) {
                 hazards.forEach(h => {
                     if (h.isDestroyed) return;
                     if (worldRules?.usesRooms && h.roomId !== this.roomId) return;
@@ -1671,13 +1795,24 @@ export class Player {
         } else if (this.npcTarget) {
             const dx = this.npcTarget.x - this.x;
             const dy = this.npcTarget.y - this.y;
-            
+            const dist = Math.hypot(dx, dy);
+            const isNormal = this.npcBehaviorState === 'NORMAL';
+            const attackPattern = usesNPCCombatPatterns && isNormal && !this.isFixedPositionNPC
+                ? this.updateNPCAttackPattern(dt, dist) : 'DIRECT';
+            const hitAndRunPhase = attackPattern === 'HIT_AND_RUN' ? this.npcHitAndRunPhase : null;
+            const lateralAttack = NPC_LATERAL_ATTACKS[hitAndRunPhase === 'REPOSITION' ? hitAndRunPhase : attackPattern];
+            const canAttack = this.npcBehaviorState !== 'FLEE' && this.npcBehaviorState !== 'NO_FIRE'
+                && (!hitAndRunPhase || hitAndRunPhase === 'ENGAGE');
+            const lockOwnsFacing = this.updateNPCTacticalLock(
+                dt, canAttack && dist < aggressionRange, isAimTargetValid, worldRules?.wrap
+            );
+
             // Apply accuracy offset: lower accuracy = higher random deviation in aim
             // 1 = 60% accuracy, 5 = 95% accuracy
             const accuracyBase = 0.6 + (this.accuracyLevel - 1) * 0.0875; // 0.6 to 0.95
             let targetRot = Math.atan2(dy, dx) + Math.PI / 2;
             
-            if (!this.isExperimentalFleeingNPC && Math.random() > accuracyBase) {
+            if (!lockOwnsFacing && Math.random() > accuracyBase) {
                 const spread = (1 - accuracyBase) * 1.5; // Max ~0.6 radians spread at lowest accuracy
                 targetRot += (Math.random() - 0.5) * spread;
             }
@@ -1689,15 +1824,24 @@ export class Player {
 
             // Smooth rotate (still track the target even while dodging, so it can keep firing)
             const diff = targetRot - this.rotation;
-            this.rotation += Math.max(-4 * dt, Math.min(4 * dt, diff));
-
-            const dist = Math.hypot(dx, dy);
+            if (!lockOwnsFacing) this.rotation += Math.max(-4 * dt, Math.min(4 * dt, diff));
             
             if (this.npcBehaviorState === 'FLEE') {
                 // Thrust away at full speed
                 fx = Math.sin(this.rotation) * effectiveThrust * chaseWeight;
                 fy = -Math.cos(this.rotation) * effectiveThrust * chaseWeight;
                 if (chaseWeight > 0) this.isThrusting = true;
+            } else if (lateralAttack) {
+                const force = this.getNPCLateralAttackForce(dx, dy, dist, lateralAttack, effectiveThrust * chaseWeight);
+                fx = force.x;
+                fy = force.y;
+                if (fx || fy) this.isThrusting = true;
+            } else if (hitAndRunPhase === 'DISENGAGE') {
+                if (dist > 0 && chaseWeight > 0) {
+                    fx = -dx / dist * effectiveThrust * chaseWeight;
+                    fy = -dy / dist * effectiveThrust * chaseWeight;
+                    this.isThrusting = true;
+                }
             } else {
                 if (dist > 300) {
                     fx = Math.sin(this.rotation) * effectiveThrust * chaseWeight;
@@ -1712,10 +1856,8 @@ export class Player {
 
             // Fire if roughly facing target and within engagement range (scales with aggression)
             // Gus (lvl 2) stops shooting in NO_FIRE state
-            const gusCanFire = this.npcBehaviorState !== 'NO_FIRE';
-            const isFacingTarget = this.npcBehaviorState === 'FLEE' ? false : (Math.abs(diff) < 0.3);
-
-            if (isFacingTarget && dist < aggressionRange && gusCanFire) {
+            const isFacingTarget = lockOwnsFacing || Math.abs(diff) < 0.3;
+            if (isFacingTarget && dist < aggressionRange && canAttack) {
                 this.shouldFire = true;
             }
 
@@ -1727,6 +1869,7 @@ export class Player {
                 }
             }
         } else {
+            if (this.aimLockActive) this.clearAimLock();
             // Wandering behavior when no target
             // Non-aggressive travel speed set to 50%
             const travelWeight = 0.5;

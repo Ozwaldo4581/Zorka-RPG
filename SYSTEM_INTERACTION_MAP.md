@@ -22,15 +22,19 @@ On blur, visibility change, modal transition or death, use existing input/lock r
 
 `world/experimental_rooms.js` → Game initializes the nine sectors and connecting hallways → sector populations enter canonical arrays → derived wall and area indexes → collision, rendering, minimap, and audio queries.
 
-Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain their collision filtering. Regional asteroid and satellite populations use the existing RPG density and replacement rules. Spraak level comes from the asteroid sector. A confirmed ordinary NPC death removes its canonical entity and adds one deadline for that sector. Due deadlines are serviced independently of the active-area set. The host bypasses presentation-only dialogue updates.
+Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain their collision filtering. Regional asteroid and satellite populations use the existing RPG density and replacement rules. Large asteroid spawn or destruction can spawn a Spraak at the sector's level. The Spraak rolls its own disposition and uses local asteroid candidates for cover. After asteroids move, defensive Spraaks slide along large asteroid contacts in active sectors. A confirmed ordinary NPC death removes its canonical entity and adds one deadline for that sector. Initial ordinary spawns and replacements use the same pilot-color sampling rule. Due deadlines are serviced independently of the active-area set. The host bypasses presentation-only dialogue updates.
 
 Pilot approaches the far entrance in Sector 4, 6 or 8 → authoritative Game grants the corresponding shortcut ID on that Player → per-pilot swept collision, area membership and snapshot relevance use the grant → the pilot's world view and minimap update. Solo saves the grant to the active profile. In co-op, the snapshot carries only the receiving pilot's shortcut list and any associated feedback is addressed to that pilot. Resuming a seat reuses its existing Player; a fresh seat starts with an empty list.
 
-Sector 9 world initialization → one formation of seven fixed BBG ships → existing combat and reward resolution → confirmed deaths remove ships and clear aim locks → final removal records a five-minute deadline and emits sector-scoped feedback → world maintenance restores the formation at its original anchors. BBG restoration uses the same monotonic clock and maintenance entry point as ordinary respawns. It also runs while Sector 9 is inactive or all co-op connections are closed.
+Sector 9 world initialization → one formation of seven fixed level-40 defenders with a 49-capsule budget each → consistent engagement of eligible humans and occasional Player-owned locks → existing combat and reward resolution → confirmed deaths remove ships and clear aim locks → final removal records a five-minute deadline and emits sector-scoped feedback → world maintenance restores the formation at its original anchors. BBG restoration uses the same monotonic clock and maintenance entry point as ordinary respawns. It also runs while Sector 9 is inactive or all co-op connections are closed.
 
 ## Combat → progression and feedback
 
 Collision or valid attack → `Game.hitTarget()` / `resolvePlayerDamage()` → spawn protection/shield/HP outcome → confirmed death if eligible → clear invalid aim locks, resolve reward exactly once and remove or schedule respawn → reconcile canonical state and indexes → persistent progression snapshot as appropriate → VFX/HUD/audio.
+
+Game evaluates each ordinary NPC and human pair by current ship color. Hostile targeting, owned missile lock eligibility, and authoritative damage use that relationship. Owned attacks skip friendly ship contacts. Eligible shield or hull damage to a surviving defensive Spraak reports the combat participant to the Spraak, which permanently changes its disposition and retaliates when the attacker is still a valid target.
+
+Area-local ship candidates → Game validates hostile targets → Player chooses NPC movement and any temporary lock → Game revalidates lock eligibility and refreshes facing for weapon emission → the projectile tracks its own owner's live lock. Co-op snapshots carry existing target and rotation fields.
 
 Confirmed damage drives combat music state; player health drives critical feedback. Presentation reads results and cannot award XP, change HP or determine death. Environmental destruction, ordinary NPC rewards, Specter rewards and Spraak rewards are separate paths. Scrap debris collection is a human-overlap pickup → Player Scrap, not a damage or aim-lock event. Lifetime expiration removes entities/index entries without a combat reward.
 
@@ -57,6 +61,7 @@ Game coordinates `Player.getPersistentProgressionSnapshot()` plus legacy compati
 | Personal shortcut access, presentation and resume | `open-world-topology.test.js`, `coop.test.js` |
 | BBG anchors, scaling, rewards, cooldown and co-op synchronization | `bbg-encounter.test.js` |
 | Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
+| Ordinary NPC attack patterns, temporary locks and faction combat | `npc-combat.test.js`, `enemy-factions.test.js`, `coop.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
 | Economy and persistence | `adventure-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
 | Specter/Spraak lifecycle | `specter-lifetime-population.test.js`, `spraak.test.js` |

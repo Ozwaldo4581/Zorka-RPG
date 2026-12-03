@@ -5,7 +5,7 @@ import { WebSocket } from 'ws';
 import { Asteroid } from '../entities/asteroid.js';
 import { Player } from '../entities/player.js';
 import { Projectile } from '../entities/projectile.js';
-import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
+import { Game, PLAYER_COLORS, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
 import { createCoopSimulation } from '../coop/simulation.js';
 import { applyAdventureView, playAdventureEvent, startAdventureView } from '../coop/presentation.js';
 import { createCoopShipMotion } from '../coop/ship-motion.js';
@@ -220,7 +220,8 @@ test('only unacknowledged relevant combat events repeat on the wire', { timeout:
 
 function addCombatTarget(game) {
     const pilot = game.getHumanPlayer();
-    const target = new Player(pilot.x + 350, pilot.y, 99);
+    const hostileColor = PLAYER_COLORS.find(color => color !== pilot.color);
+    const target = new Player(pilot.x + 350, pilot.y, 99, hostileColor);
     Object.assign(target, { isNPC: true, isOrdinaryExperimentalNPC: true, roomId: pilot.roomId });
     target.initializeNPCLevel(1);
     game.configurePlayerShields(target);

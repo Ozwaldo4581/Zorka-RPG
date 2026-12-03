@@ -28,9 +28,11 @@ Death has a meaningful cost, but Adventure is not a one-life Arcade run. The pla
 
 Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. Pilots open the Blue, Green and Magenta shortcuts to Sector 1 by approaching the entrances in Sectors 4, 6 and 8 respectively. Each unlock lets that pilot use the shortcut in either direction and persists with their Adventure save or co-op pilot session.
 
-Sector 1 provides the starter asteroid fields and level-one Spraaks. Sectors 2–8 increase ordinary ship population and level by sector. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby. Regional Spraaks also use sector level.
+Sector 1 provides the starter asteroid fields and level-one Spraaks. Most Spraaks seek asteroid cover when threatened. A damaging attack makes a defensive Spraak aggressive for the rest of its life and can draw its first retaliation. Some Spraaks are aggressive from the start. Regional Spraaks use sector level.
 
-Sector 9 contains the original BBG artwork, cover, and seven fixed level-20 defenders. All pilots share the same formation. Each defeated defender pays the normal RPG combat rewards. The last defender starts a five-minute cooldown, then the entire formation returns at its original anchors. If a ship overlaps an anchor when restoration is due, the formation returns once the anchor clears. Players can keep exploring and fighting while the cooldown runs.
+Sectors 2–8 increase ordinary ship population and level by sector. Hostile ships can approach directly, orbit, strafe, or break away and return. They sometimes use a brief target lock. An ordinary ship that matches a pilot’s color is friendly to that pilot. They cannot lock onto or damage one another. The friendly ship can keep fighting other hostile ships on its own. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby.
+
+Sector 9 contains the original BBG artwork, cover, and seven fixed level-40 defenders. They keep engaging eligible pilots of any color and can use temporary target locks. All pilots share the same formation. Each defeated defender pays the normal RPG combat rewards. The last defender starts a five-minute cooldown, then the entire formation returns at its original anchors. If a ship overlaps an anchor when restoration is due, the formation returns once the anchor clears. Players can keep exploring and fighting while the cooldown runs.
 
 ## Current Adventure loop
 

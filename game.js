@@ -1,7 +1,9 @@
 import { drawExplosionEffect, drawFloatingTextEffect } from './ui/adventure_effects.js';
 import { bindCoopMenu } from './coop/client.js';
 import { Player } from './entities/player.js';
-import { Spraak, SPRAAK_CONTACT_DAMAGE, SPRAAK_ENTITY_TYPE, SPRAAK_SPAWN_CHANCE } from './entities/spraak.js';
+import {
+    Spraak, SPRAAK_CONTACT_DAMAGE, SPRAAK_DISPOSITION, SPRAAK_ENTITY_TYPE, SPRAAK_SPAWN_CHANCE
+} from './entities/spraak.js';
 import { Asteroid } from './entities/asteroid.js';
 import { SpaceDebris, Satellite } from './entities/hazards.js';
 import { Projectile } from './entities/projectile.js';
@@ -170,10 +172,27 @@ export function chooseDifferentPlayerColor(currentColor, random = Math.random) {
     return availableColors[Math.floor(random() * availableColors.length)];
 }
 
-export function chooseOrdinaryNPCColor(playerColor, random = Math.random, colorPool = PLAYER_COLORS) {
-    const availableColors = colorPool.filter(color => color !== playerColor);
-    if (availableColors.length === 0) return playerColor === '#ffffff' ? '#00ffff' : '#ffffff';
-    return availableColors[Math.min(availableColors.length - 1, Math.floor(random() * availableColors.length))];
+const ORDINARY_NPC_MATCHING_COLOR_CHANCE = 0.05;
+
+export function chooseOrdinaryNPCColor(humanColors, random = Math.random) {
+    const representedColors = typeof humanColors === 'string' ? [humanColors] : humanColors;
+    const matchingColors = [...new Set(representedColors)].filter(Boolean);
+    const nonmatchingColors = PLAYER_COLORS.filter(color => !matchingColors.includes(color));
+    // Rescale the same roll within the selected pool to keep each color equally likely.
+    const roll = random();
+    let colors = matchingColors;
+    let colorRoll = roll;
+    if (matchingColors.length === 0) {
+        colors = nonmatchingColors;
+    } else if (nonmatchingColors.length > 0) {
+        if (roll < ORDINARY_NPC_MATCHING_COLOR_CHANCE) {
+            colorRoll = roll / ORDINARY_NPC_MATCHING_COLOR_CHANCE;
+        } else {
+            colors = nonmatchingColors;
+            colorRoll = (roll - ORDINARY_NPC_MATCHING_COLOR_CHANCE) / (1 - ORDINARY_NPC_MATCHING_COLOR_CHANCE);
+        }
+    }
+    return colors[Math.min(colors.length - 1, Math.floor(colorRoll * colors.length))];
 }
 
 const TARGET_TIE_PRIORITY = Object.freeze({
@@ -878,7 +897,7 @@ export class Game {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL
             || !(asteroid instanceof Asteroid) || asteroid.size !== 'large'
             || random() >= SPRAAK_SPAWN_CHANCE) return null;
-        return Game.prototype.spawnSpraak.call(this, asteroid);
+        return Game.prototype.spawnSpraak.call(this, asteroid, null, random);
     }
 
     spawnSpraak(anchor, level = null, random = Math.random) {
@@ -896,11 +915,21 @@ export class Game {
             x: anchor.x + Math.cos(heading) * distance, y: anchor.y + Math.sin(heading) * distance
         });
         let position = positionAt(angle);
-        if (room?.roomNumber > 1) {
+        const defensive = spraak.disposition === SPRAAK_DISPOSITION.DEFENSIVE;
+        if (room?.roomNumber > 1 || (room && defensive)) {
             const positions = Array.from({ length: 8 }, (_, index) => positionAt(angle + index * Math.PI / 4));
-            position = positions.find(point => isExperimentalSpawnClear(room, point, spraak.radius))
-                ?? Game.prototype.findExperimentalSpawn.call(this, spraak.radius, [], room.id, { requireValid: true });
-            if (!position) return null;
+            const clearOfWalls = point => isExperimentalSpawnClear(room, point, spraak.radius);
+            if (defensive) {
+                const rocks = Game.prototype.getExperimentalAreaEntities.call(this, room.id, 'asteroids');
+                position = positions.find(point => (!room.bounds || clearOfWalls(point)) && rocks.every(rock =>
+                    rock.isDestroyed || rock.size === 'small'
+                    || Math.hypot(point.x - rock.x, point.y - rock.y) >= spraak.radius + rock.radius)) ?? position;
+            }
+            if (room.roomNumber > 1 && !clearOfWalls(position)) {
+                position = positions.find(clearOfWalls)
+                    ?? Game.prototype.findExperimentalSpawn.call(this, spraak.radius, [], room.id, { requireValid: true });
+                if (!position) return null;
+            }
         }
         Object.assign(spraak, position);
         spraak.id = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
@@ -2180,7 +2209,7 @@ export class Game {
         const humanColor = this.players.find(player => !player.isNPC)?.color;
         let nextNpcId = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
         for (const { anchor, position } of anchors) {
-            const npc = new Player(position.x, position.y, nextNpcId++, chooseOrdinaryNPCColor(humanColor));
+            const npc = new Player(position.x, position.y, nextNpcId++, chooseDifferentPlayerColor(humanColor));
             npc.isNPC = true;
             npc.name = `BBG DEFENDER ${anchor.label}`;
             npc.roomId = room.id;
@@ -2191,6 +2220,7 @@ export class Game {
             npc.fixedAnchorX = position.x;
             npc.fixedAnchorY = position.y;
             npc.aggressionLevel = SECTOR_9_BBG_ENCOUNTER.npcAggressionLevel;
+            npc.npcAlwaysAggressive = SECTOR_9_BBG_ENCOUNTER.npcAlwaysAggressive;
             npc.rollAccuracy();
             this.configurePlayerShields(npc);
             npc.initializeNPCLevel(SECTOR_9_BBG_ENCOUNTER.baseNpcLevel, Math.random, SECTOR_9_BBG_ENCOUNTER.capsuleBudget);
@@ -2204,6 +2234,7 @@ export class Game {
     canDamagePlayerTarget(target, source) {
         const owner = Game.prototype.resolveCombatParticipant.call(this, source);
         if (this.coopPilots && owner && owner !== target && !owner.isNPC && !target.isNPC) return false;
+        if (Game.prototype.isFriendlyOrdinaryFactionPair.call(this, owner, target)) return false;
         if (!Game.prototype.isSector9BBGDefender.call(this, target)) return true;
         return Game.prototype.isHumanPlayerEntity.call(this, owner);
     }
@@ -2484,8 +2515,19 @@ export class Game {
         if (this.coopPilots?.has(attacker) && this.coopPilots.has(candidate)) return false;
         // Specters are player encounter targets, not participants in NPC faction combat.
         if (attacker.isNPC && candidate.isExperimentalFleeingNPC) return false;
-        if (!attacker.isNPC || !candidate.isNPC) return true;
+        if (!attacker.isNPC || !candidate.isNPC) {
+            return !Game.prototype.isFriendlyOrdinaryFactionPair.call(this, attacker, candidate);
+        }
         return attacker.color !== candidate.color;
+    }
+
+    isFriendlyOrdinaryFactionPair(first, second) {
+        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !first?.color || first.color !== second?.color
+            || first.isNPC === second.isNPC || !(first instanceof Player) || !(second instanceof Player)) {
+            return false;
+        }
+        const npc = first.isNPC ? first : second;
+        return Game.prototype.isOrdinaryExperimentalShip.call(this, npc);
     }
 
     hasHumanInExperimentalArea(roomId) {
@@ -2746,12 +2788,12 @@ export class Game {
             Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player, roomId)).length;
         const count = Math.min(requestedCount ?? room.npcCount, room.npcCount - livingCount);
         let nextNpcId = Math.max(1, ...this.players.map(player => player.id || 0)) + 1;
-        const humanColor = this.players.find(player => !player.isNPC)?.color;
+        const humanColors = this.players.filter(player => !player.isNPC).map(player => player.color);
         let spawned = 0;
         for (; spawned < count; spawned++) {
             const spawn = Game.prototype.findExperimentalSpawn.call(this, 25, occupants, room.id, { requireValid: true });
             if (!spawn) break;
-            const npc = new Player(spawn.x, spawn.y, nextNpcId++, chooseOrdinaryNPCColor(humanColor));
+            const npc = new Player(spawn.x, spawn.y, nextNpcId++, chooseOrdinaryNPCColor(humanColors));
             npc.isNPC = true;
             npc.name = `ROOM ${room.roomNumber} BOT ${spawned + 1}`;
             npc.roomId = room.id;
@@ -2790,7 +2832,7 @@ export class Game {
             const npc = new Player(
                 human.x + Math.cos(angle) * EXPERIMENTAL_SPECTER_SPAWN_RADIUS,
                 human.y + Math.sin(angle) * EXPERIMENTAL_SPECTER_SPAWN_RADIUS,
-                nextNpcId++, chooseOrdinaryNPCColor(human.color)
+                nextNpcId++, chooseDifferentPlayerColor(human.color)
             );
             npc.isNPC = true;
             npc.name = `SPECTER ${index + 1}`;
@@ -2816,11 +2858,15 @@ export class Game {
         return spawned;
     }
 
-    isLivingOrdinaryExperimentalRoomEnemy(player, roomId = player?.roomId) {
+    isOrdinaryExperimentalShip(player) {
         return this.gameState === GAME_MODE.EXPERIMENTAL && player instanceof Player && player.isNPC
             && player.isOrdinaryExperimentalNPC === true && !player.isSpecter && !player.isSector9BBGEncounterNPC
-            && player.entityType !== SPRAAK_ENTITY_TYPE && player.roomId === roomId
-            && !player.isDead && !player.isEliminated;
+            && !player.isExperimentalFleeingNPC && player.entityType !== SPRAAK_ENTITY_TYPE;
+    }
+
+    isLivingOrdinaryExperimentalRoomEnemy(player, roomId = player?.roomId) {
+        return Game.prototype.isOrdinaryExperimentalShip.call(this, player)
+            && player.roomId === roomId && !player.isDead && !player.isEliminated;
     }
 
     resolveExperimentalHumanKillCredit(victim, source) {
@@ -2837,7 +2883,7 @@ export class Game {
         if (index < 0) return false;
         Game.prototype.unindexExperimentalEntity.call(this, 'players', deadNPC);
         this.players.splice(index, 1);
-        if (!deadNPC.isSpecter && !deadNPC.isSector9BBGEncounterNPC && deadNPC.entityType !== SPRAAK_ENTITY_TYPE) {
+        if (Game.prototype.isOrdinaryExperimentalShip.call(this, deadNPC)) {
             const encounter = Game.prototype.getExperimentalEncounterState.call(this, deadNPC.roomId);
             encounter?.respawnDeadlines.push(this.worldNow() + ORDINARY_NPC_RESPAWN_MS);
         }
@@ -3537,8 +3583,7 @@ export class Game {
         if (this.gameState === GAME_MODE.EXPERIMENTAL && target.roomId !== lockingPlayer.roomId) return false;
         if (target instanceof Player) {
             return !(this.coopPilots?.has(lockingPlayer) && this.coopPilots.has(target))
-                && this.players.includes(target) && target.isTargetable?.() !== false
-                && !target.isDead && !target.isEliminated;
+                && this.players.includes(target) && Game.prototype.isHostileTarget.call(this, lockingPlayer, target);
         }
         if (target instanceof Asteroid) {
             return this.asteroids.includes(target) && !target.isDestroyed;
@@ -3548,21 +3593,26 @@ export class Game {
             return this.hazards.includes(target) && !target.isDestroyed;
         }
         if (target instanceof Projectile) {
-            return !(this.coopPilots?.has(lockingPlayer) && this.coopPilots.has(target.owner))
-                && this.projectiles.includes(target)
-                && (target.isMissile || target.isSkinnyMissile)
-                && !target.hasDetonated
-                && !target.isRemoved
-                && target.lifeSpan > 0;
+            if (!(target.isMissile || target.isSkinnyMissile) || target.hasDetonated || target.isRemoved
+                || !(target.lifeSpan > 0) || !this.projectiles.includes(target)) return false;
+            const owner = Game.prototype.resolveCombatParticipant.call(this, target);
+            return !(this.coopPilots?.has(lockingPlayer) && this.coopPilots.has(owner))
+                && !Game.prototype.isFriendlyOrdinaryFactionPair.call(this, lockingPlayer, owner);
         }
         return false;
     }
 
+    isValidNPCTacticalLockTarget(player, target) {
+        return target instanceof Player && target === player.npcTarget
+            && Game.prototype.isValidAimLockTarget.call(this, player, target);
+    }
+
     refreshPlayerAimLockFacing(player) {
-        if (!player.isNPC && player.aimLockActive) {
-            player.updateAimLockFacing(target => Game.prototype.isValidAimLockTarget.call(this, player, target),
-                Game.prototype.isWrappedWorld.call(this));
-        }
+        if (!player.aimLockActive) return;
+        const isTargetValid = player.isNPC
+            ? target => Game.prototype.isValidNPCTacticalLockTarget.call(this, player, target)
+            : target => Game.prototype.isValidAimLockTarget.call(this, player, target);
+        player.updateAimLockFacing(isTargetValid, Game.prototype.isWrappedWorld.call(this));
     }
 
     findAimLockTargetAt(lockingPlayer, worldX, worldY, { camera = this.camera, filter = null } = {}) {
@@ -3618,6 +3668,7 @@ export class Game {
             if (alongRay <= 0 || alongRay > CONTROLLER_LOCK_MAX_DISTANCE) return;
             const perpendicular = Math.abs(delta.x * direction.y - delta.y * direction.x);
             if (perpendicular > entity.radius + CONTROLLER_AIM_LOCK_PADDING) return;
+            if (!this.isValidAimLockTarget(lockingPlayer, entity)) return;
 
             const distanceTie = Math.abs(alongRay - bestAlongRay) <= RAY_DISTANCE_TIE_EPSILON;
             const winsTie = distanceTie
@@ -4048,6 +4099,7 @@ export class Game {
         }
         const gamepads = this.getGamepads();
         const prestigeTriggers = [];
+        const lockedNPCs = [];
         const worldRules = this.getWorldRules();
         const experimentalActivity = worldRules.usesRooms
             ? Game.prototype.createExperimentalActivityContext.call(this) : null;
@@ -4065,6 +4117,7 @@ export class Game {
             if (player.isNPC && worldRules.usesRooms
                 && !activeExperimentalAreaIds.has(player.roomId)) {
                 player.npcTarget = null;
+                if (player.aimLockActive) player.clearAimLock();
                 player.shouldFire = false;
                 player.isThrusting = false;
                 continue;
@@ -4225,6 +4278,8 @@ export class Game {
                     const localPlayers = npcCandidates?.players || this.players;
                     const localAsteroids = npcCandidates?.asteroids || this.asteroids;
                     const localHazards = npcCandidates?.hazards || this.hazards;
+                    const usesNPCCombatPatterns = Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player);
+                    const usesTacticalLock = usesNPCCombatPatterns || player.isSector9BBGEncounterNPC;
                     player.update(dt, {
                         camera: this.camera,
                         others: localPlayers,
@@ -4233,6 +4288,10 @@ export class Game {
                         hazards: localHazards,
                         isNPCTargetCandidate: worldRules.usesRooms
                             ? candidate => Game.prototype.isHostileTarget.call(this, player, candidate)
+                            : null,
+                        usesNPCCombatPatterns,
+                        isAimTargetValid: usesTacticalLock
+                            ? target => Game.prototype.isValidNPCTacticalLockTarget.call(this, player, target)
                             : null,
                         allowTransformations: this.areTransformationsEnabled(),
                         worldRules
@@ -4250,6 +4309,7 @@ export class Game {
                         this.handleFire(player.id);
                         player.shouldFire = false;
                     }
+                    if (player.aimLockActive) lockedNPCs.push(player);
                 } else {
                     // Remote player prediction
                     player.x += player.vx * dt;
@@ -4313,11 +4373,10 @@ export class Game {
                 Game.prototype.removeExpiredSpaceDebris.call(this, hazard);
             }
         }
-        if (worldRules.usesRooms) this.resolveExperimentalEntityWalls({
-            asteroids: simulationAsteroids,
-            hazards: simulationHazards
-        });
-        else if (worldRules.bounded) {
+        if (worldRules.usesRooms) {
+            this.resolveExperimentalEntityWalls({ asteroids: simulationAsteroids, hazards: simulationHazards });
+            Game.prototype.resolveDefensiveSpraakContacts.call(this, experimentalActivity, dt);
+        } else if (worldRules.bounded) {
             Game.prototype.resolveBoundedBodies.call(
                 this, simulationAsteroids, simulationHazards, worldRules.room
             );
@@ -4329,6 +4388,7 @@ export class Game {
             ? Game.prototype.getExperimentalActivityEntities.call(this, experimentalActivity, 'projectiles')
             : this.projectiles;
         const activeCameras = this.getActiveCameras();
+        let checkedMissileLockOwners;
         
         for (let i = simulationProjectiles.length - 1; i >= 0; i--) {
             const p = simulationProjectiles[i];
@@ -4339,6 +4399,17 @@ export class Game {
             const projectilePlayers = worldRules.usesRooms
                 ? this.players.filter(player => Game.prototype.isHostileTarget.call(this, p.owner, player))
                 : this.players;
+            // Ship homing already uses projectilePlayers. A missile lock can instead
+            // point into the projectile collection, so recheck that owner's lock
+            // after the ship updates and before any of its shots can steer.
+            const owner = p.owner;
+            if (worldRules.usesRooms && owner instanceof Player && owner.lockedAimTarget instanceof Projectile) {
+                checkedMissileLockOwners ??= new Set();
+                if (!checkedMissileLockOwners.has(owner)) {
+                    checkedMissileLockOwners.add(owner);
+                    owner.resolveAimLock(target => Game.prototype.isValidAimLockTarget.call(this, owner, target));
+                }
+            }
             if (p.isUtilityEventHorizon && p.owner) {
                 const lifetimeCamera = this.coopCameras?.get(p.owner)
                     || (p.owner.id === 1 ? this.getPlayerOneCamera() : this.camera);
@@ -4408,6 +4479,7 @@ export class Game {
                 // Present the bearing after both bodies have moved and contacts have resolved.
                 Game.prototype.refreshPlayerAimLockFacing.call(this, pilot);
             }
+            for (const npc of lockedNPCs) Game.prototype.refreshPlayerAimLockFacing.call(this, npc);
         }
 
         this.reconcileArcadeNPCs();
@@ -4687,6 +4759,17 @@ export class Game {
         return collided;
     }
 
+    resolveDefensiveSpraakContacts(activity, dt) {
+        for (const roomId of activity.areaIds) {
+            const asteroids = Game.prototype.getExperimentalActivityAreaEntities.call(this, activity, roomId, 'asteroids');
+            const players = Game.prototype.getExperimentalActivityAreaEntities.call(this, activity, roomId, 'players');
+            for (const spraak of players) {
+                if (spraak.disposition !== SPRAAK_DISPOSITION.DEFENSIVE || spraak.isDead || spraak.isEliminated) continue;
+                if (spraak.resolveDefensiveAsteroidContacts(asteroids, dt)) this.resolveExperimentalSlide(spraak);
+            }
+        }
+    }
+
     resolveExperimentalEntityWalls(simulationEntities = null) {
         const fallbackRoom = this.experimentalRooms[0];
         if (!fallbackRoom) return;
@@ -4813,7 +4896,7 @@ export class Game {
                 player.configureShields(this.startingShieldCharges, getShieldRechargeDelay(this.shieldRechargeRate));
                 player.initializeNPCLevel(npcLevel, Math.random);
                 const humanColor = this.players.find(candidate => !candidate.isNPC)?.color;
-                player.color = chooseOrdinaryNPCColor(humanColor);
+                player.color = chooseDifferentPlayerColor(humanColor);
                 player.rollAggression();
             } else {
                 player.color = chooseDifferentPlayerColor(player.color);
@@ -5035,10 +5118,16 @@ export class Game {
             && Game.prototype.isShipDamageSource.call(this, killer);
 
         if (result.shieldsConsumed > 0 || result.hpLost > 0) {
+            const provokable = !result.died && player.entityType === SPRAAK_ENTITY_TYPE;
+            const attacker = provokable || this.onCoopPresentationEvent
+                ? Game.prototype.resolveCombatParticipant.call(this, killer) : null;
+            if (provokable) {
+                player.provoke(attacker, this.players);
+            }
             this.onCoopPresentationEvent?.({
                 type: 'damage', pilot: player.isNPC ? null : player.id, npc: player.isNPC,
                 combat: isNPCShipHit || (!player.isNPC && Game.prototype.isNPCDamageSource.call(this, killer)),
-                attacker: Game.prototype.resolveCombatParticipant.call(this, killer)?.id,
+                attacker: attacker?.id,
                 x: player.x, y: player.y, roomId: player.roomId,
                 shield: result.shieldsConsumed > 0, hull: result.hpLost > 0
             });
@@ -5112,7 +5201,8 @@ export class Game {
     }
 
     confirmPlayerDeath(player, killer, cameras = this.getActiveCameras()) {
-        if (!player || player.isDead || player.currentHP > 0) return;
+        if (!player || player.isDead || player.currentHP > 0
+            || !Game.prototype.canDamagePlayerTarget.call(this, player, killer)) return;
         player.isDead = true;
         player.deaths++;
         // Scrap is Player-owned progression, but losing it is an authoritative

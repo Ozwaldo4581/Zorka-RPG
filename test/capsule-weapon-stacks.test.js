@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Player, MAX_STACKABLE_WEAPON_STREAMS } from '../entities/player.js';
-import { PLAYER_COLORS, chooseOrdinaryNPCColor } from '../game.js';
 
 const select = (player, slot) => {
     player.powerUpCapsules = slot;
@@ -113,13 +112,4 @@ test('ordinary NPC capsule assignment allows at most one rank-one gun', () => {
     const ranks = Object.values(npc.weaponStreamCounts);
     assert.equal(ranks.filter(rank => rank > 0).length, 1);
     assert.equal(Math.max(...ranks), 1);
-});
-
-test('ordinary NPC colors exclude every authoritative human palette color', () => {
-    for (const humanColor of PLAYER_COLORS) {
-        for (const random of [0, 0.5, 0.999999]) {
-            assert.notEqual(chooseOrdinaryNPCColor(humanColor, () => random), humanColor);
-        }
-    }
-    assert.equal(chooseOrdinaryNPCColor('#00ffff', () => 0, ['#00ffff']), '#ffffff');
 });
