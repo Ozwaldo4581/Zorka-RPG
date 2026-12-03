@@ -46,8 +46,7 @@ export function describeAdventureView(game, entityId) {
         hazards: game.hazards.map(hazard => ({
             ...base(hazard), ...fields(hazard, ['age', 'lifeSpan', 'isDebris', 'isSatellite', 'isDestroyed'])
         })),
-        vfx: game.vfx.map(effect => ({ ...base(effect), text: effect.text, life: effect.life })),
-        encounterLevel: game.getExperimentalEncounterState('experimental-room-1')?.npcLevel
+        vfx: game.vfx.map(effect => ({ ...base(effect), text: effect.text, life: effect.life }))
     };
 }
 
@@ -63,7 +62,7 @@ export function startAdventureView(game) {
 
 export function applyAdventureView(game, frame) {
     const previous = game.players[0];
-    game.coopShopVisible = Boolean(frame.shop);
+    game.coopShopAvailable = Boolean(frame.shopAvailable);
     const entities = new Map();
     const hydrate = (record, prototype) => {
         const entity = Object.assign(Object.create(prototype), record);
@@ -94,8 +93,6 @@ export function applyAdventureView(game, frame) {
         for (const entity of game[kind]) game.indexExperimentalEntity(kind, entity);
     }
     game.camera.follow(pilot);
-    const encounter = game.getExperimentalEncounterState('experimental-room-1');
-    if (encounter && frame.encounterLevel) encounter.npcLevel = frame.encounterLevel;
     if (!previous || previous.roomId !== pilot.roomId || (previous.isDead && !pilot.isDead)) {
         const area = game.experimentalRooms.find(room => room.id === pilot.roomId);
         if (area?.roomNumber === 0) game.showExperimentalHallwayMessage();

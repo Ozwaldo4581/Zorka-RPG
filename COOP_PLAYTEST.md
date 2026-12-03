@@ -2,6 +2,8 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
+The Slice 2 build uses protocol v4. Run the same revision on the host and both browsers. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+
 ## One-time internet setup
 
 On the host computer, create a named Cloudflare Tunnel in the Cloudflare dashboard for a domain you manage. Add a published application route from a stable hostname such as `coop.example.com` to `http://127.0.0.1:8787`. In an elevated PowerShell window on that computer, use the dashboard's Windows install command to register the connector as a service.
@@ -43,7 +45,7 @@ Initial checkout was clean on branch `work` at `c5ac2c8a9c0bd7dd482f458bb626049c
 
 The remote acceptance check requires the authorized itch.io test upload, the actual embed origin, a configured stable tunnel, and a browser outside the host network. Join from both browsers, regain focus in the embed, fly, fire, and confirm the same damage and kill. Interrupt the tunnel to exercise reconnection. Try a mismatched protocol version and verify the incompatible-build state.
 
-The local host regressions compare one controlled solo and co-op encounter through a shot, shield damage, NPC destruction, XP and Scrap, human death and respawn. They cover simultaneous deaths, a repeat recovery Specter, allied aim and damage eligibility, concurrent admission, resume takeover, a fifth join, delayed snapshot acknowledgement, and projectile attribution after seat expiry. Co-op uses Adventure’s world renderer, camera and HUD, plus the existing audio engine. Co-op shop transactions and leaving the room still use the co-op controls. Update both the browser and the host together for protocol v3.
+The local host regressions compare one controlled solo and co-op encounter through a shot, shield damage, NPC destruction, XP and Scrap, human death and respawn. They cover simultaneous deaths, a repeat recovery Specter, allied aim and damage eligibility, concurrent admission, resume takeover, a fifth join, delayed snapshot acknowledgement, and projectile attribution after seat expiry. Co-op uses Adventure’s world renderer, camera and HUD, plus the existing audio engine. The original playtest used separate shop controls under protocol v3.
 
 A three-second loopback stress probe used four WebSocket clients with held thrust and fire, one level-1 enemy and a burst of 100 debris. One receiver withheld acknowledgements while continuing to submit inputs. The other receivers processed 22, 21 and 18 updates, and the stalled receiver processed one. Sampled WebSocket backlog was zero bytes. Input to first shot-bearing snapshot took about 39–102 ms for the three responding clients. Host update time was 173 ms at p95 and 219 ms at maximum across 93 updates, exceeding the 16.7 ms tick budget during this shared Cloud run. These are loopback transport measurements. The four-browser performance acceptance check remains open.
 

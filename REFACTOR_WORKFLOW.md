@@ -6,7 +6,7 @@ This evidence-gated process supplements [AGENTS.md](AGENTS.md). Use it for struc
 
 Compare the affected implementation, active UI, tests, build configuration, live architecture/design documentation and relevant Git history. Classify disagreements as implementation bugs, stale tests, stale documentation, dormant/legacy behavior or unresolved product decisions. Resolve the smallest relevant ambiguity before changing structure; ask the developer about a material design choice rather than choosing a new mechanic unilaterally.
 
-Current scope: Adventure is the sole gameplay route and Options is the supported configuration route. The bounded world is Sector 1 plus four terminal Sector 0 locations. Preserve shared entity contracts, persistent progression, Game-owned encounters and canonical collections, derived indexes, and presentation/authority separation. Retained legacy mode code or tests do not imply those modes should be enabled. See [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md) for the current technical reference.
+Current scope: Adventure is the sole gameplay route and Options is the supported configuration route. The bounded world has nine sectors with the active starter population in Sector 1. Preserve shared entity contracts, persistent progression, Game-owned encounters and canonical collections, derived indexes, and presentation/authority separation. Retained legacy mode code or tests do not imply those modes should be enabled. See [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md) for the current technical reference.
 
 ## 2. Establish correctness and a build baseline
 
@@ -27,15 +27,15 @@ At the documentation review snapshot `2fd424c`, the previously reported 227/229 
 
 ## 3. Establish performance evidence if performance is a goal
 
-Do not choose an optimization from static inspection alone. Reproduce relevant Adventure browser scenarios using comparable hardware, browser settings, viewport, encounter level, camera state and gameplay conditions. Examples:
+Do not choose an optimization from static inspection alone. Reproduce relevant Adventure browser scenarios using comparable hardware, browser settings, viewport, sector, camera state and gameplay conditions. Examples:
 
 | Scenario | What to observe |
 | --- | --- |
 | Fresh Sector 1 combat | Ordinary control, movement responsiveness and baseline frame time |
-| Higher encounter level | NPC targeting, population reconciliation, entity counts |
+| Populated combat sector | NPC targeting, population reconciliation, entity counts |
 | Projectile/missile-heavy combat | Collision queries, projectile lifetime, detonation ordering |
 | Dense asteroid/satellite/Scrap scene | Spatial queries, destruction/replacement, collection and GC |
-| Sector 0 entrance and menu traversal | Area transition/collision, modal input, camera/minimap and return to combat |
+| Sector hallway and shop approach | Area transition/collision, modal input, camera/minimap and return to combat |
 | Death and world rebuild | Cleanup, stale callbacks, profile continuity and recovery Specter handoff |
 | Touch/controller where relevant | Input response, HUD intent priority and held-state release |
 

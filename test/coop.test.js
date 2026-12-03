@@ -2,14 +2,88 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
+import { Player } from '../entities/player.js';
 import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
 import { createCoopSimulation } from '../coop/simulation.js';
 import { applyAdventureView, startAdventureView } from '../coop/presentation.js';
 import { createCoopShipMotion } from '../coop/ship-motion.js';
 import { createCoopTransport } from '../coop/transport.js';
-import { VERSION } from '../coop/protocol.js';
+import { validInput, VERSION } from '../coop/protocol.js';
+import { ADVENTURE_SHOP } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
+
+function addCombatTarget(game) {
+    const pilot = game.getHumanPlayer();
+    const target = new Player(pilot.x + 350, pilot.y, 99);
+    Object.assign(target, { isNPC: true, isOrdinaryExperimentalNPC: true, roomId: pilot.roomId });
+    target.initializeNPCLevel(1);
+    game.configurePlayerShields(target);
+    game.players.push(target);
+    game.indexExperimentalEntity('players', target);
+    return target;
+}
+
+test('co-op shop validates all purchases while simulation and the other pilot keep moving', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const session = createCoopSimulation();
+    session.admit(1);
+    session.admit(2);
+    const { game } = session;
+    const [buyer, guest] = game.players.filter(player => !player.isNPC);
+    buyer.scrap = guest.scrap = 1100;
+    Object.assign(buyer, { x: ADVENTURE_SHOP.x, y: ADVENTURE_SHOP.y, spawnImmunityTimer: 0 });
+    const orbit = game.asteroids[0].orbit;
+    const phase = orbit.phase;
+    const guestX = guest.x;
+    const startingHeading = buyer.rotation;
+    const startingAmmo = buyer.clipRounds;
+    const satellite = game.hazards[0];
+    Object.assign(satellite, { x: buyer.x, y: buyer.y, vx: 0, vy: 0 });
+    const health = buyer.currentHP + buyer.shieldCharges;
+    assert.equal(session.snapshot(1).shopAvailable, true);
+    assert.equal(session.snapshot(2).shopAvailable, false);
+
+    const purchaseActions = ['weapon:Antigun', 'select:Antigun', 'utility:Boost', 'modify:shield'].map(value => ({ value }));
+    session.step(dt, new Map([
+        [1, { shopOpen: true, forward: -1, fire: true, aim: 1, axes: 'ABSOLUTE',
+            actions: [...purchaseActions, { value: 'ability:Space' }, { value: 'fire-press' }] }],
+        [2, { strafe: 1, aim: 0, axes: 'ABSOLUTE', actions: purchaseActions }]
+    ]));
+    assert.deepEqual([buyer.scrap, buyer.equippedPrimaryGun, buyer.ownsUtility('Boost'), buyer.shipUpgrades.shield],
+        [0, 'Antigun', true, 1]);
+    assert.deepEqual([guest.scrap, guest.equippedPrimaryGun, guest.ownsUtility('Boost'), guest.shipUpgrades.shield],
+        [1100, 'Ballistic', false, 0]);
+    assert.ok(guest.x > guestX);
+    assert.equal(buyer.isThrusting, false);
+    assert.equal(buyer.rotation, startingHeading);
+    assert.equal(buyer.clipRounds, startingAmmo);
+    assert.equal(buyer.boostTimer, 0);
+    assert.notEqual(orbit.phase, phase);
+    assert.ok(buyer.currentHP + buyer.shieldCharges < health + 1);
+});
+
+test('co-op protocol drops the obsolete round action and validates shop input', () => {
+    const input = { seq: 1, forward: 0, strafe: 0, trigger: 0, controller: false, touch: false,
+        hook: false, aim: 0, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false, shopOpen: true };
+    assert.equal(validInput({ ...input, action: 'utility:Boost' }), true);
+    assert.equal(validInput({ ...input, action: 'round' }), false);
+    assert.equal(validInput({ ...input, shopOpen: 'true' }), false);
+});
+
+test('co-op preserves the initialized world when the final seat expires', () => {
+    const session = createCoopSimulation();
+    const { game } = session;
+    game.asteroidDensityLevel = 0;
+    game.satelliteDensityLevel = 0;
+    session.admit(1);
+    const areas = game.experimentalRooms;
+    session.expire(1);
+    assert.equal(game.players.length, 0);
+    session.admit(2);
+    assert.equal(game.experimentalRooms, areas);
+    assert.equal(game.getHumanPlayer().id, -2);
+});
 
 test('headless solo and co-op preserve combat rewards and personal respawn timing', t => {
     assert.equal(globalThis.window, undefined);
@@ -23,7 +97,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
     const movement = [];
     for (const game of [solo, coop.game]) {
         const pilot = game.players.find(player => !player.isNPC);
-        const enemy = game.players.find(player => player.isNPC);
+        const enemy = addCombatTarget(game);
         const originalAsteroid = game.asteroids[0];
         const initialX = pilot.x;
         pilot.spawnImmunityTimer = 0;
@@ -71,7 +145,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
 
         pilot.scrap = 120;
         pilot.spawnImmunityTimer = 0;
-        game.resolvePlayerDamage(pilot, 100, game.players.find(player => player.isNPC));
+        game.resolvePlayerDamage(pilot, 100, enemy);
         assert.equal(pilot.isDead, true);
         assert.equal(pilot.scrap, 0);
         assert.equal(pilot.respawnTimer, 2);
@@ -148,7 +222,7 @@ test('allied shots, shared pickup and simultaneous deaths resolve independently'
     for (let id = 1; id <= 4; id++) simulation.admit(id);
     const pilots = game.players.filter(player => !player.isNPC);
     const [first, second] = pilots;
-    const npc = game.players.find(player => player.isNPC);
+    const npc = addCombatTarget(game);
     assert.equal(game.isValidAimLockTarget(first, second), false);
     assert.equal(game.isHostileTarget(first, second), false);
     const satellite = game.hazards.find(hazard => hazard.isSatellite);
@@ -194,7 +268,7 @@ test('an expired shooter keeps projectile credit after another pilot takes the s
     simulation.admit(2);
     const { game } = simulation;
     const shooter = game.players.find(player => player.id === -1);
-    const npc = game.players.find(player => player.isNPC);
+    const npc = addCombatTarget(game);
     shooter.spawnImmunityTimer = 0;
     game.handleFire(shooter.id);
     const shot = game.projectiles.find(projectile => projectile.owner === shooter);

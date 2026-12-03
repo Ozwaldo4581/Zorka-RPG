@@ -27,7 +27,7 @@ test('Spraak has explicit identity, player-relative size, level HP, no shields, 
 
 function spawnGame(randomValue) {
     const game = {
-        players: [], asteroids: [], experimentalRooms: [{ id: 'sector-1' }],
+        players: [], asteroids: [], experimentalRooms: [{ id: 'sector-1', spraakLevel: 1 }],
         gameState: GAME_MODE.EXPERIMENTAL,
         experimentalEntityAreas: null,
         experimentalEncounterStates: new Map([['sector-1', { npcLevel: 2 }]])
@@ -45,7 +45,7 @@ test('Large Asteroid Spraak rolls are deterministic and anchored safely', () => 
     assert.equal(passing.game.players.length, 1);
     assert.ok(Math.hypot(passing.result.x - 400, passing.result.y - 500)
         > passing.asteroid.radius + passing.result.radius);
-    assert.equal(passing.result.level, 2);
+    assert.equal(passing.result.level, 1);
     assert.equal(spawnGame(0.5).result, null);
     const medium = new Asteroid(0, 0, 'medium');
     assert.equal(Game.prototype.rollSpraakSpawn.call({ players: [] }, medium, () => 0), null);

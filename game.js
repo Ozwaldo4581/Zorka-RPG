@@ -23,14 +23,15 @@ import {
 import { CircleSpatialHash, forEachNearbyCirclePair } from './world/spatial_hash.js';
 import { ARCADE_BOUNDED_WORLD } from './world/bounded_arena.js';
 import {
-    createExperimentalAreas,
+    ADVENTURE_SHOP,
+    EXPERIMENTAL_STARTER_ROOM_ID,
+    createExperimentalOpenWorldAreas,
     createExperimentalDoors,
     createExperimentalWallSpatialIndexes,
     EXPERIMENTAL_COLLISION_CATEGORY,
     SECTOR_9_BBG_ENCOUNTER,
     getSector9BBGImageRect,
-    getSector9BBGAnchorWorldPosition,
-    isSector0ShopArea
+    getSector9BBGAnchorWorldPosition
 } from './world/experimental_rooms.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT } from './world_config.js';
 
@@ -57,7 +58,6 @@ export const SPRAAK_ASSET_PATH = 'assets/spraak_wings_middle_256.png';
 export const RPG_DEBRIS_DROP_CHANCE = 0.33;
 export const RPG_DEBRIS_SCRAP_VALUE = 10;
 const SCRAP_MAGNET_MAX_DEBRIS_SPEED = 2000;
-export const SPACE_BAR_ROUND_PRICE = 100;
 export const SHIP_MODIFICATION_PRICE = 500;
 export const SHIP_MODIFICATION_IDS = Object.freeze([
     'shield', 'shieldRecharge', 'hullProtection', 'hullRecovery', 'projectile',
@@ -74,7 +74,7 @@ export const SHIP_MODIFICATION_CAPS = Object.freeze({
     acceleration: 10,
     maxSpeed: 5
 });
-export const SECTOR_0_WEAPON_CATALOG = Object.freeze([
+export const ADVENTURE_WEAPON_CATALOG = Object.freeze([
     Object.freeze({ id: 'Antigun', label: 'Antigun', prices: Object.freeze([100, 200, 400]) }),
     Object.freeze({ id: 'Doublegun', label: 'Doublegun', prices: Object.freeze([100, 200, 400]) }),
     Object.freeze({ id: 'Missile', label: 'Missile', maxTier: 12, priceForTier: tier => tier * 200 }),
@@ -82,7 +82,7 @@ export const SECTOR_0_WEAPON_CATALOG = Object.freeze([
     Object.freeze({ id: 'Orb', label: 'Orb', prices: Object.freeze([1000, 2500, 4500]) }),
     Object.freeze({ id: 'Ghost', label: 'Ghost', prices: Object.freeze([5000, 10000, 15000]) })
 ]);
-export const SECTOR_0_UTILITY_CATALOG = Object.freeze([
+export const ADVENTURE_UTILITY_CATALOG = Object.freeze([
     Object.freeze({ id: 'Boost', price: 500, input: 'Spacebar' }),
     Object.freeze({ id: 'Emergency Break', price: 500, input: 'Q' }),
     Object.freeze({ id: 'Beam Hook', price: 1000, input: '1' }),
@@ -90,8 +90,6 @@ export const SECTOR_0_UTILITY_CATALOG = Object.freeze([
     Object.freeze({ id: "4d Jacob's Ladder", price: 5000, input: '3' }),
     Object.freeze({ id: '1/100 Black Hole', price: 10000, input: '4' })
 ]);
-// Compatibility export retained for integrations that import the old name.
-export const SECTOR_0_SHOP_PRICES = SECTOR_0_WEAPON_CATALOG;
 
 export function getNPCCapsuleRewardCount(npcLevel) {
     return Math.max(0, Math.floor(Number(npcLevel) || 0) - 3);
@@ -323,7 +321,6 @@ export class Game {
         this.pauseMenuCooldown = 0;
         this.activeModal = null;
         this.isShopMenuOpen = false;
-        this.activeSector0Shop = null;
         this.focusBeforeModal = null;
         
         // Gamepad input is opt-in from the main Options screen.
@@ -874,11 +871,11 @@ export class Game {
     spawnSpraak(anchor, level = null, random = Math.random) {
         if (!anchor) return null;
         const angle = random() * Math.PI * 2;
-        const encounterLevel = Game.prototype.getExperimentalEncounterState.call(this, anchor.roomId)?.npcLevel;
+        const room = Game.prototype.getExperimentalRoom.call(this, anchor.roomId);
         const spraak = new Spraak(
             anchor.x,
             anchor.y,
-            level ?? encounterLevel ?? Game.prototype.getExperimentalEnemyLevel.call(this, 1),
+            room?.spraakLevel ?? level ?? 1,
             random
         );
         const distance = (anchor.radius || 80) + spraak.radius + 55;
@@ -935,6 +932,10 @@ export class Game {
         window.addEventListener('resize', () => this.resize());
         window.addEventListener('keydown', (e) => {
             this.audio.unlock();
+            if (this.isShopMenuOpen) {
+                if (e.code === 'Escape') this.closeAdventureShop();
+                return;
+            }
             if (this.coopViewActive) return;
             if (e.code === 'Tab') {
                 const target = e.target;
@@ -952,7 +953,7 @@ export class Game {
                 return;
             }
             this.keys[e.code] = true;
-            if (e.code === 'Space' && !e.repeat && Game.prototype.handleSector0Interaction.call(this)) {
+            if (e.code === 'Space' && !e.repeat && this.openAdventureShop()) {
                 this.keys[e.code] = false;
                 e.preventDefault();
                 return;
@@ -976,10 +977,6 @@ export class Game {
                 this.closeQuitConfirmation();
                 return;
             }
-            if (e.code === 'Escape' && this.isShopMenuOpen) {
-                Game.prototype.closeSector0Shop.call(this);
-                return;
-            }
             if (e.code === 'Escape' && this.isInGameplayState()) {
                 this.togglePauseMenu();
             }
@@ -996,6 +993,7 @@ export class Game {
             }
         });
         window.addEventListener('mousedown', (e) => {
+            if (this.isShopMenuOpen || this.coopViewActive || e.target?.id === 'btn-adventure-shop-open') return;
             if (this.gameState === 'SPLASH') {
                 this.advanceFromSplash();
                 return;
@@ -1456,29 +1454,29 @@ export class Game {
 
         document.getElementById('btn-quit-yes').addEventListener('click', () => this.confirmQuit());
         document.getElementById('btn-quit-no').addEventListener('click', () => this.closeQuitConfirmation());
-        document.querySelectorAll('[data-shop-weapon]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.handleSector0ShopWeaponIntent.call(this, button.dataset.shopWeapon);
+        const shopMenu = document.getElementById('adventure-shop-menu');
+        const shopActions = {
+            'data-shop-weapon': 'weapon', 'data-shop-select-weapon': 'select',
+            'data-shop-utility': 'utility', 'data-ship-modification': 'modify'
+        };
+        for (const [attribute, kind] of Object.entries(shopActions)) {
+            shopMenu.querySelectorAll(`[${attribute}]`).forEach(button => button.addEventListener('click', () => {
+                if (this.isShopMenuOpen) this.handleAdventureShopAction(kind, button.getAttribute(attribute));
+            }));
+        }
+        shopMenu.querySelectorAll('[data-shop-tab]').forEach(button => button.addEventListener('click', () => {
+            this.selectAdventureShopTab(button.dataset.shopTab);
         }));
-        document.querySelectorAll('[data-shop-select-weapon]').forEach(button => button.addEventListener('click', event => {
-            event.stopPropagation();
-            Game.prototype.handleSector0ShopSelectionIntent.call(this, button.dataset.shopSelectWeapon);
-        }));
-        document.querySelectorAll('[data-shop-utility]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.handleUtilityShopIntent.call(this, button.dataset.shopUtility);
-        }));
-        document.querySelectorAll('[data-ship-modification]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.handleShipModificationIntent.call(this, button.dataset.shipModification);
-        }));
-        document.getElementById('btn-buy-round')?.addEventListener('click', event => {
-            event.stopPropagation();
-            Game.prototype.handleSpaceBarRoundIntent.call(this);
+        shopMenu.addEventListener('keydown', event => {
+            const step = event.code === 'ArrowLeft' ? -1 : event.code === 'ArrowRight' ? 1 : 0;
+            if (!step || !event.target.dataset.shopTab) return;
+            const tabs = Array.from(shopMenu.querySelectorAll('[data-shop-tab]'));
+            const next = tabs[(tabs.indexOf(event.target) + step + tabs.length) % tabs.length];
+            event.preventDefault();
+            this.selectAdventureShopTab(next.dataset.shopTab);
         });
-        document.getElementById('btn-sector-0-shop-back')?.addEventListener('click', () => {
-            Game.prototype.closeSector0Shop.call(this);
-        });
-        document.querySelectorAll('[data-stub-shop-back]').forEach(button => button.addEventListener('click', () => {
-            Game.prototype.closeSector0Shop.call(this);
-        }));
+        document.getElementById('btn-adventure-shop-close').addEventListener('click', () => this.closeAdventureShop());
+        document.getElementById('btn-adventure-shop-open').addEventListener('click', () => this.openAdventureShop());
         // Transformation Kills Logic
         const transValueEl = document.getElementById('trans-value');
         const transIncBtn = document.getElementById('trans-inc');
@@ -1534,59 +1532,104 @@ export class Game {
         return (this.players || []).find(player => !player.isNPC) || null;
     }
 
-    isHumanInSector0Shop(player = Game.prototype.getHumanPlayer.call(this)) {
+    canUseAdventureShop(player = Game.prototype.getHumanPlayer.call(this)) {
         return this.gameState === GAME_MODE.EXPERIMENTAL && Boolean(player)
-            && !player.isDead && !player.isEliminated
-            && isSector0ShopArea(player.roomId, this.experimentalRooms || []);
+            && !player.isNPC && !player.isDead && !player.isEliminated
+            && player.roomId === ADVENTURE_SHOP.roomId
+            && Math.hypot(player.x - ADVENTURE_SHOP.x, player.y - ADVENTURE_SHOP.y) <= ADVENTURE_SHOP.radius;
     }
 
-    getHumanSector0InteractionArea(player = Game.prototype.getHumanPlayer.call(this)) {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !player || player.isDead || player.isEliminated) return null;
-        const area = (this.experimentalRooms || []).find(candidate => candidate.id === player.roomId);
-        return area?.roomNumber === 0 && area.interaction ? area : null;
+    canTransactAdventureShop(player) {
+        return !this.coopViewActive && (this.coopPilots ? this.coopPilots.has(player) : this.isShopMenuOpen)
+            && Game.prototype.canUseAdventureShop.call(this, player);
     }
 
-    handleSector0Interaction() {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this);
-        if (!area || this.isShopMenuOpen || this.isPauseMenuOpen || this.activeModal || this.optionsOpenedFromPause) return false;
-        const menuId = {
-            WEAPONS_SHOP: 'sector-0-shop-menu',
-            UTILITY_SHOP: 'utility-shop-menu',
-            SHIP_MODIFICATION: 'ship-modification-menu',
-            SPACE_BAR: 'space-bar-menu'
-        }[area.interaction];
-        return menuId ? Game.prototype.openSector0Shop.call(this, area.interaction, menuId) : false;
+    isAdventureShopAvailable() {
+        return this.coopViewActive ? this.coopShopAvailable : this.canUseAdventureShop();
     }
 
-    openSector0Shop(shopType = 'WEAPONS_SHOP', menuId = 'sector-0-shop-menu') {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this);
-        if (area?.interaction !== shopType || this.isShopMenuOpen
+    openAdventureShop() {
+        if (!this.isAdventureShopAvailable() || this.isShopMenuOpen
             || this.isPauseMenuOpen || this.activeModal || this.optionsOpenedFromPause) return false;
-        this.resetLockInputs?.();
+        this.resetLockInputs();
+        this.keys = {};
+        this.mouse.clicked = false;
         this.isShopMenuOpen = true;
-        this.activeSector0Shop = shopType;
-        document.querySelectorAll?.('[data-sector-0-shop-menu]').forEach(candidate => candidate.classList.add('hidden'));
-        const menu = document.getElementById(menuId);
-        menu?.classList.remove('hidden');
-        Game.prototype.refreshSector0ShopWeaponSelector.call(this);
-        if (shopType === 'WEAPONS_SHOP') Game.prototype.refreshSector0ShopMenu.call(this);
-        if (shopType === 'UTILITY_SHOP') Game.prototype.refreshUtilityShopMenu.call(this);
-        if (shopType === 'SHIP_MODIFICATION') Game.prototype.refreshShipModificationMenu.call(this);
-        if (shopType === 'SPACE_BAR') Game.prototype.refreshSpaceBarMenu.call(this);
-        this.setInitialMenuFocus?.(menu);
+        this.renderedShopState = null;
+        document.getElementById('btn-adventure-shop-open').hidden = true;
+        document.getElementById('adventure-shop-menu').classList.remove('hidden');
+        this.refreshAdventureShop();
+        this.selectAdventureShopTab('weapons');
         return true;
     }
 
-    closeSector0Shop() {
+    closeAdventureShop() {
+        if (!this.isShopMenuOpen) return;
         this.isShopMenuOpen = false;
-        this.activeSector0Shop = null;
-        document.querySelectorAll?.('[data-sector-0-shop-menu]').forEach(menu => menu.classList.add('hidden'));
-        document.getElementById?.('sector-0-shop-weapon-selector')?.classList.add('hidden');
-        return true;
+        this.keys = {};
+        this.mouse.clicked = false;
+        document.getElementById('adventure-shop-menu').classList.add('hidden');
+        this.canvas.focus();
     }
 
-    getSector0ShopOffer(player, weaponId) {
-        const product = SECTOR_0_WEAPON_CATALOG.find(entry => entry.id === weaponId);
+    selectAdventureShopTab(tab) {
+        const menu = document.getElementById('adventure-shop-menu');
+        for (const button of menu.querySelectorAll('[data-shop-tab]')) {
+            const selected = button.dataset.shopTab === tab;
+            button.setAttribute('aria-selected', String(selected));
+            button.tabIndex = selected ? 0 : -1;
+        }
+        for (const panel of menu.querySelectorAll('[data-shop-panel]')) {
+            panel.classList.toggle('hidden', panel.dataset.shopPanel !== tab);
+        }
+        this.setInitialMenuFocus(menu, menu.querySelector(`[data-shop-tab="${tab}"]`))?.focus();
+    }
+
+    updateAdventureShop(dt) {
+        const available = this.isAdventureShopAvailable();
+        const canOpen = available && !this.isPauseMenuOpen && !this.activeModal && !this.optionsOpenedFromPause;
+        document.getElementById('btn-adventure-shop-open').hidden = !canOpen || this.isShopMenuOpen;
+
+        const pad = Array.from(this.getGamepads()).find(Boolean);
+        const held = Boolean(pad?.buttons[0]?.pressed);
+        const pressed = held && !this.shopConfirmHeld;
+        this.shopConfirmHeld = held;
+        if (this.isShopMenuOpen) {
+            if (!available) this.closeAdventureShop();
+            else {
+                this.refreshAdventureShop();
+                this.updateMenuNavigation(dt, pressed);
+            }
+        } else if (canOpen && pressed) {
+            this.openAdventureShop();
+        }
+    }
+
+    handleAdventureShopAction(kind, product, player = Game.prototype.getHumanPlayer.call(this)) {
+        if (this.coopViewActive) return this.sendCoopShopAction?.(`${kind}:${product}`);
+        if (kind === 'weapon') return this.handleAdventureWeaponIntent(product, player);
+        if (kind === 'select') return this.handleAdventureWeaponSelection(product, player);
+        if (kind === 'utility') return this.handleUtilityShopIntent(product, player);
+        if (kind === 'modify') return this.handleShipModificationIntent(product, player);
+        return false;
+    }
+
+    refreshAdventureShop() {
+        const player = this.getHumanPlayer();
+        if (!player) return;
+        const state = JSON.stringify([player.scrap, player.equippedPrimaryGun,
+            player.weaponPurchaseTiers, player.purchasedUtilities, player.shipUpgrades]);
+        if (state === this.renderedShopState) return;
+        this.renderedShopState = state;
+        document.getElementById('adventure-shop-balance').textContent = `Scrap - ${player.scrap}`;
+        this.refreshAdventureWeaponSelector();
+        this.refreshAdventureWeaponShop();
+        this.refreshUtilityShopMenu();
+        this.refreshShipModificationMenu();
+    }
+
+    getAdventureWeaponOffer(player, weaponId) {
+        const product = ADVENTURE_WEAPON_CATALOG.find(entry => entry.id === weaponId);
         if (!product || !player) return null;
         const tier = player.getWeaponPurchaseTier(weaponId);
         const nextTier = tier + 1;
@@ -1596,35 +1639,26 @@ export class Game {
         return { product, tier, nextTier, action: 'purchase', price };
     }
 
-    handleSector0ShopWeaponIntent(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
-        if ((!this.coopPilots && !this.isShopMenuOpen) || !Game.prototype.isHumanInSector0Shop.call(this, player)) return false;
-        const offer = Game.prototype.getSector0ShopOffer.call(this, player, weaponId);
+    handleAdventureWeaponIntent(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)) return false;
+        const offer = Game.prototype.getAdventureWeaponOffer.call(this, player, weaponId);
         if (!offer || offer.action === 'capped') return false;
         if (player.scrap < offer.price || !player.purchaseWeaponTier(weaponId)) return false;
         player.scrap -= offer.price;
-        Game.prototype.refreshSector0ShopMenu.call(this);
-        Game.prototype.refreshSector0ShopWeaponSelector.call(this);
         Game.prototype.saveExperimentalProfile.call(this, player);
         return true;
     }
 
-    purchaseSector0ShopUpgrade(weaponId) {
-        return Game.prototype.handleSector0ShopWeaponIntent.call(this, weaponId);
-    }
-
-    handleSector0ShopSelectionIntent(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
-        if ((!this.coopPilots && !this.isShopMenuOpen) || !Game.prototype.isHumanInSector0Shop.call(this, player)) return false;
+    handleAdventureWeaponSelection(weaponId, player = Game.prototype.getHumanPlayer.call(this)) {
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)) return false;
         if (!player?.selectPrimaryWeapon(weaponId)) return false;
-        Game.prototype.refreshSector0ShopMenu.call(this);
-        Game.prototype.refreshSector0ShopWeaponSelector.call(this);
+        Game.prototype.saveExperimentalProfile.call(this, player);
         return true;
     }
 
-    refreshSector0ShopWeaponSelector() {
+    refreshAdventureWeaponSelector() {
         if (typeof document === 'undefined') return;
         const player = Game.prototype.getHumanPlayer.call(this);
-        const selector = document.getElementById('sector-0-shop-weapon-selector');
-        selector?.classList.toggle('hidden', !this.isShopMenuOpen || !player);
         document.querySelectorAll?.('[data-shop-select-weapon]').forEach(button => {
             const weaponId = button.dataset.shopSelectWeapon;
             const owned = weaponId === 'Ballistic' || Boolean(player?.ownsWeapon?.(weaponId));
@@ -1635,13 +1669,11 @@ export class Game {
         });
     }
 
-    refreshSector0ShopMenu() {
+    refreshAdventureWeaponShop() {
         const player = Game.prototype.getHumanPlayer.call(this);
         if (typeof document === 'undefined') return;
-        const balance = document.getElementById('sector-0-shop-balance');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
         document.querySelectorAll?.('[data-shop-weapon]').forEach(button => {
-            const offer = Game.prototype.getSector0ShopOffer.call(this, player, button.dataset.shopWeapon);
+            const offer = Game.prototype.getAdventureWeaponOffer.call(this, player, button.dataset.shopWeapon);
             const price = button.closest('.shop-row')?.querySelector('.shop-price');
             if (price) price.textContent = offer?.price == null ? '—' : offer.price.toLocaleString('en-US');
             button.textContent = offer?.action === 'capped' ? 'CAPPED' : offer?.product.label || button.dataset.shopWeapon;
@@ -1651,19 +1683,16 @@ export class Game {
     }
 
     getUtilityShopOffer(player, utilityId) {
-        const product = SECTOR_0_UTILITY_CATALOG.find(entry => entry.id === utilityId);
+        const product = ADVENTURE_UTILITY_CATALOG.find(entry => entry.id === utilityId);
         if (!product || !player) return null;
         return { product, price: product.price, owned: player.ownsUtility(utilityId) };
     }
 
     handleUtilityShopIntent(utilityId, player = Game.prototype.getHumanPlayer.call(this)) {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this, player);
-        if ((!this.coopPilots && (!this.isShopMenuOpen || this.activeSector0Shop !== 'UTILITY_SHOP'))
-            || area?.interaction !== 'UTILITY_SHOP') return false;
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)) return false;
         const offer = Game.prototype.getUtilityShopOffer.call(this, player, utilityId);
         if (!offer || offer.owned || player.scrap < offer.price || !player.purchaseUtility(utilityId)) return false;
         player.scrap -= offer.price;
-        Game.prototype.refreshUtilityShopMenu.call(this);
         Game.prototype.saveExperimentalProfile.call(this, player);
         return true;
     }
@@ -1671,39 +1700,14 @@ export class Game {
     refreshUtilityShopMenu() {
         if (typeof document === 'undefined') return;
         const player = Game.prototype.getHumanPlayer.call(this);
-        const balance = document.getElementById('utility-shop-balance');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
         document.querySelectorAll?.('[data-shop-utility]').forEach(button => {
             const offer = Game.prototype.getUtilityShopOffer.call(this, player, button.dataset.shopUtility);
             button.disabled = !offer || offer.owned || player.scrap < offer.price;
         });
     }
 
-    getSpaceBarRoundOffer(player = Game.prototype.getHumanPlayer.call(this)) {
-        const room = Game.prototype.getExperimentalRoom.call(this, player?.experimentalLastCombatRoomId || 'experimental-room-1');
-        const encounter = Game.prototype.getExperimentalEncounterState.call(this, room?.id);
-        if (!player || !room || !encounter) return null;
-        const round = encounter.npcLevel;
-        return { room, encounter, round, price: round * SPACE_BAR_ROUND_PRICE };
-    }
-
-    handleSpaceBarRoundIntent(player = Game.prototype.getHumanPlayer.call(this)) {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this, player);
-        if ((!this.coopPilots && (!this.isShopMenuOpen || this.activeSector0Shop !== 'SPACE_BAR')) || area?.interaction !== 'SPACE_BAR') return false;
-        const offer = Game.prototype.getSpaceBarRoundOffer.call(this, player);
-        if (!offer || player.scrap < offer.price) return false;
-        player.scrap -= offer.price;
-        offer.encounter.npcLevel++;
-        Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, offer.room.id);
-        Game.prototype.refreshSpaceBarMenu.call(this);
-        Game.prototype.saveExperimentalProfile.call(this, player);
-        return true;
-    }
-
     handleShipModificationIntent(upgradeId, player = Game.prototype.getHumanPlayer.call(this)) {
-        const area = Game.prototype.getHumanSector0InteractionArea.call(this, player);
-        if ((!this.coopPilots && (!this.isShopMenuOpen || this.activeSector0Shop !== 'SHIP_MODIFICATION'))
-            || area?.interaction !== 'SHIP_MODIFICATION' || !SHIP_MODIFICATION_IDS.includes(upgradeId)
+        if (!Game.prototype.canTransactAdventureShop.call(this, player)
             || !Game.prototype.canPurchaseShipModification.call(this, player, upgradeId)
             || player.scrap < SHIP_MODIFICATION_PRICE) return false;
         player.scrap -= SHIP_MODIFICATION_PRICE;
@@ -1712,7 +1716,6 @@ export class Game {
         if (upgradeId === 'shieldRecharge') player.updateShieldRechargeDelay();
         if (upgradeId === 'hullProtection') player.increaseMaxHP();
         Game.prototype.saveExperimentalProfile.call(this, player);
-        Game.prototype.refreshShipModificationMenu.call(this);
         return true;
     }
 
@@ -1725,8 +1728,6 @@ export class Game {
     refreshShipModificationMenu() {
         if (typeof document === 'undefined') return;
         const player = Game.prototype.getHumanPlayer.call(this);
-        const balance = document.getElementById('ship-modification-balance');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
         document.querySelectorAll?.('[data-ship-modification]').forEach(button => {
             const canPurchase = Game.prototype.canPurchaseShipModification.call(
                 this, player, button.dataset.shipModification);
@@ -1734,18 +1735,6 @@ export class Game {
             if (price) price.textContent = SHIP_MODIFICATION_PRICE.toLocaleString('en-US');
             button.disabled = !canPurchase || player.scrap < SHIP_MODIFICATION_PRICE;
         });
-    }
-
-    refreshSpaceBarMenu() {
-        if (typeof document === 'undefined') return;
-        const player = Game.prototype.getHumanPlayer.call(this);
-        const offer = Game.prototype.getSpaceBarRoundOffer.call(this, player);
-        const balance = document.getElementById('space-bar-balance');
-        const price = document.getElementById('space-bar-round-price');
-        const button = document.getElementById('btn-buy-round');
-        if (balance) balance.textContent = `Scrap - ${player?.scrap || 0}`;
-        if (price) price.textContent = offer ? offer.price.toLocaleString('en-US') : '—';
-        if (button) button.disabled = !offer || player.scrap < offer.price;
     }
 
     resetMouseLockInput() {
@@ -2159,22 +2148,6 @@ export class Game {
         return Boolean(room?.isPopulationEligible && room.ordinaryNPCsAllowed !== false);
     }
 
-    removeStaleOrdinaryExperimentalNPCsFromBlockedRooms() {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL) return 0;
-        let removed = 0;
-        for (const player of [...this.players]) {
-            if (!player?.isNPC || Game.prototype.isSector9BBGDefender.call(this, player)) continue;
-            if (Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, player.roomId)) continue;
-            Game.prototype.unindexExperimentalEntity.call(this, 'players', player);
-            const index = this.players.indexOf(player);
-            if (index !== -1) {
-                this.players.splice(index, 1);
-                removed++;
-            }
-        }
-        return removed;
-    }
-
     getSector9BBGAnchorWorldPosition(anchor) {
         return getSector9BBGAnchorWorldPosition(Game.prototype.getSector9BBGRoom.call(this), anchor);
     }
@@ -2380,12 +2353,12 @@ export class Game {
         }
     }
 
-    initializeExperimentalRooms(areas = createExperimentalAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT)) {
+    initializeExperimentalRooms(areas = createExperimentalOpenWorldAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT)) {
         this.experimentalRooms = areas;
         this.experimentalDoors = createExperimentalDoors(areas);
         Game.prototype.initializeExperimentalAreaIndexes.call(this);
         Game.prototype.initializeExperimentalEncounterStates.call(this);
-        this.experimentalRoomPopulations = new Map(this.experimentalRooms.filter(room => room.isPopulationEligible).map(room => [room.id, {
+        this.experimentalRoomPopulations = new Map(this.experimentalRooms.filter(room => room.id === EXPERIMENTAL_STARTER_ROOM_ID).map(room => [room.id, {
             density: Object.freeze({
                 asteroidLevel: this.asteroidDensityLevel,
                 debrisLevel: this.debrisDensityLevel,
@@ -2745,7 +2718,6 @@ export class Game {
 
     setupExperimentalPopulations() {
         const room = this.experimentalRooms[0];
-        const placedPlayers = [];
         this.players = this.players.filter(player => !player.isNPC);
         this.players.forEach(player => {
             const spawn = {
@@ -2755,33 +2727,26 @@ export class Game {
             player.x = spawn.x;
             player.y = spawn.y;
             player.roomId = room.id;
-            player.experimentalLastCombatRoomId = room.id;
             Game.prototype.indexExperimentalEntity.call(this, 'players', player);
-            placedPlayers.push(player);
         });
-        for (const npcRoom of this.experimentalRooms.filter(area => Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, area))) {
-            Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, npcRoom.id, placedPlayers);
+        for (const roomId of this.experimentalEncounterStates.keys()) {
+            Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, roomId);
         }
-        Game.prototype.removeStaleOrdinaryExperimentalNPCsFromBlockedRooms.call(this);
         this.asteroids = [];
         this.hazards = [];
-        for (const populationRoom of this.experimentalRooms.filter(area => area.isPopulationEligible)) {
-            const targets = this.experimentalRoomPopulations?.get(populationRoom.id)?.desired
-                || getExperimentalRoomPopulationTargets(populationRoom.roomNumber,
-                    this.asteroidDensityLevel, this.debrisDensityLevel, this.satelliteDensityLevel);
-            const clusters = Game.prototype.getRpgAsteroidClusters.call(this, populationRoom.id);
+        for (const [roomId, { desired: targets }] of this.experimentalRoomPopulations) {
+            const clusters = Game.prototype.getRpgAsteroidClusters.call(this, roomId);
             for (let index = 0; index < targets.asteroids; index++) {
-                this.spawnRpgLargeAsteroid(clusters[index % clusters.length].id, populationRoom.id);
+                this.spawnRpgLargeAsteroid(clusters[index % clusters.length].id, roomId);
             }
-            for (let index = 0; index < targets.satellites; index++) this.spawnSatellite(populationRoom.id);
+            for (let index = 0; index < targets.satellites; index++) this.spawnSatellite(roomId);
         }
     }
 
     spawnOrdinaryExperimentalRoomNPCs(roomId, placedPlayers = this.players, spawnCount = null, subtype = null) {
         const room = Game.prototype.getExperimentalRoom.call(this, roomId);
-        if (!room || !Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, room)
-            || room.roomNumber >= SECTOR_9_BBG_ENCOUNTER.roomNumber) return [];
-        const encounter = Game.prototype.getExperimentalEncounterState.call(this, room.id);
+        const encounter = Game.prototype.getExperimentalEncounterState.call(this, roomId);
+        if (!encounter || !room || !Game.prototype.allowsOrdinaryExperimentalNPCPopulation.call(this, room)) return [];
         const ordinaryCount = spawnCount === null ? (encounter?.npcLevel ?? room.npcLevel) : Math.max(0, spawnCount);
         const specterCount = spawnCount === null ? (encounter?.specterCount || 0)
             : (subtype === 'SPECTER' ? ordinaryCount : 0);
@@ -3133,8 +3098,6 @@ export class Game {
                 this.selectedExperimentalProfileSlot,
                 {
                     ...player.getPersistentProgressionSnapshot(),
-                    encounterLevel: Game.prototype.getExperimentalEncounterState.call(
-                        this, player.experimentalLastCombatRoomId || 'experimental-room-1')?.npcLevel || 1,
                     newGamePlusCycle: this.experimentalNewGamePlusCycle || 0,
                     unlockedShortcutIds: [...(this.experimentalUnlockedShortcutIds || [])]
                 }
@@ -3148,8 +3111,7 @@ export class Game {
     }
 
     setupExperimentalMatch() {
-        // Reuse the shared Solo human contract; room-configured NPCs are added below.
-        this.spawnPlayers(GAME_MODE.SOLO, 2);
+        this.spawnPlayers(GAME_MODE.SOLO, 1);
         this.gameState = GAME_MODE.EXPERIMENTAL;
     }
 
@@ -3171,15 +3133,7 @@ export class Game {
 
     resetExperimentalWorldLoop(player) {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL || !player || player.isNPC) return false;
-        const encounterLevels = new Map([...(this.experimentalEncounterStates || [])]
-            .map(([roomId, encounter]) => [roomId, encounter.npcLevel]));
         Game.prototype.initializeExperimentalWorldState.call(this);
-        for (const [roomId, npcLevel] of encounterLevels) {
-            const encounter = Game.prototype.getExperimentalEncounterState.call(this, roomId);
-            if (!encounter) continue;
-            encounter.npcLevel = Math.max(1, Math.floor(Number(npcLevel) || 1));
-            Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, roomId);
-        }
         player.experimentalWorldResetPending = false;
         return true;
     }
@@ -3195,7 +3149,7 @@ export class Game {
 
     showExperimentalHallwayMessage() {
         this.experimentalSectorMessage = {
-            text: 'Sector 0',
+            text: 'Hallway',
             remaining: EXPERIMENTAL_SECTOR_MESSAGE_DURATION
         };
     }
@@ -3215,28 +3169,20 @@ export class Game {
 
     drawExperimentalMessages(ctx) {
         if (this.gameState !== GAME_MODE.EXPERIMENTAL) return;
-        const round = Game.prototype.getSpaceBarRoundOffer.call(this)?.round;
-        for (const area of (this.experimentalRooms || []).filter(candidate => candidate.displayText)) {
+        if (this.getHumanPlayer()?.roomId === ADVENTURE_SHOP.roomId) {
             ctx.save();
-            this.camera.apply(ctx, (area.bounds.left + area.bounds.right) / 2, (area.bounds.top + area.bounds.bottom) / 2);
+            this.camera.apply(ctx, ADVENTURE_SHOP.x, ADVENTURE_SHOP.y);
+            ctx.strokeStyle = 'rgba(0, 255, 255, 0.55)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, ADVENTURE_SHOP.radius, 0, Math.PI * 2);
+            ctx.stroke();
             ctx.textAlign = 'center';
-            if (area.interaction === 'SPACE_BAR' && round != null) {
-                ctx.save();
-                ctx.textBaseline = 'middle';
-                ctx.fillStyle = 'rgba(0, 255, 255, 0.13)';
-                ctx.font = 'bold 240px Orbitron';
-                ctx.fillText(String(round), 0, 8);
-                ctx.restore();
-            }
             ctx.fillStyle = '#00ffff';
             ctx.shadowColor = '#000';
             ctx.shadowBlur = 12;
             ctx.font = 'bold 34px Orbitron';
-            ctx.fillText(area.displayText, 0, 0);
-            if (area.detailText) {
-                ctx.font = 'bold 20px Orbitron';
-                ctx.fillText(area.detailText, 0, 38);
-            }
+            ctx.fillText('Shop', 0, -ADVENTURE_SHOP.radius - 24);
             ctx.restore();
         }
         ctx.save();
@@ -3404,13 +3350,6 @@ export class Game {
         if (profile) human.applyPersistentProgression(profile);
         human.resetTransientLifeState();
         this.initializeExperimentalWorldState();
-        if (profile?.encounterLevel) {
-            const encounter = Game.prototype.getExperimentalEncounterState.call(this, 'experimental-room-1');
-            if (encounter) {
-                encounter.npcLevel = Math.max(1, Math.floor(profile.encounterLevel));
-                Game.prototype.reconcileExperimentalOrdinaryNPCPopulation.call(this, 'experimental-room-1');
-            }
-        }
         if (!this.headless) document.getElementById('menu-overlay').classList.add('hidden');
         this.experimentalCameraState = { previousZoom: this.camera.zoom };
         this.camera.zoom = DEFAULT_GAMEPLAY_ZOOM;
@@ -3480,6 +3419,8 @@ export class Game {
     }
 
     returnToMenu() {
+        this.closeAdventureShop();
+        document.getElementById('btn-adventure-shop-open').hidden = true;
         this.resetLockInputs();
         this.activeModal = null;
         this.focusBeforeModal = null;
@@ -3828,6 +3769,7 @@ export class Game {
         const dt = Math.min((time - this.lastTime) / 1000, 0.1);
         this.lastTime = time;
         if (this.coopViewActive) {
+            this.updateAdventureShop(dt);
             this.updateExperimentalMessages(dt);
             this.updateCombatMusic(dt);
             this.drawCoopFrame(time);
@@ -3837,7 +3779,7 @@ export class Game {
 
         this.updateGamepadVisibilityDetection();
         this.updateStartButton();
-        if (this.gameState === GAME_MODE.EXPERIMENTAL && !this.canAcceptGameplayInput()) {
+        if (this.gameState === GAME_MODE.EXPERIMENTAL && !this.isShopMenuOpen && !this.canAcceptGameplayInput()) {
             const gamepads = this.getGamepads();
             for (const player of this.players) {
                 if (player.isNPC) continue;
@@ -3849,7 +3791,7 @@ export class Game {
         if (this.gameState === 'SPLASH') {
             this.updateSplash(dt);
         } else if (this.isShopMenuOpen) {
-            this.updateMenuNavigation(dt);
+            this.update(dt);
         } else if (this.victoryScreenActive || this.victoryContinueConfirmationActive) {
             this.updateMenuNavigation(dt);
         } else if (this.activeModal === 'quit') {
@@ -3867,6 +3809,7 @@ export class Game {
         } else {
             this.updateMenuNavigation(dt);
         }
+        if (this.gameState === GAME_MODE.EXPERIMENTAL) this.updateAdventureShop(dt);
         this.draw();
 
         requestAnimationFrame((t) => this.loop(t));
@@ -3902,7 +3845,7 @@ export class Game {
 
     // Gamepad Start button (button index 9) acts like Escape: toggles the floating pause menu
     updateStartButton() {
-        if (this.activeModal || !this.isInGameplayState()) {
+        if (this.isShopMenuOpen || this.activeModal || !this.isInGameplayState()) {
             this.startBtnWasPressed = false;
             return;
         }
@@ -3956,7 +3899,7 @@ export class Game {
         this.returnToMenu();
     }
 
-    updateMenuNavigation(dt) {
+    updateMenuNavigation(dt, shopConfirmPressed = false) {
         if (this.titleInputLockTimer > 0) return; 
 
         // Update gamepad connection statuses in visible menus
@@ -3970,13 +3913,15 @@ export class Game {
 
         if (this.menuCooldown > 0) {
             this.menuCooldown -= dt;
-            return;
+            if (!shopConfirmPressed) return;
         }
 
         // Determine the topmost active menu container. Modal and Game Over
         // layers live outside the normal menu overlay but share this contract.
         let activeMenu = null;
-        const potentialContainers = this.victoryContinueConfirmationActive
+        const potentialContainers = this.isShopMenuOpen
+            ? ['adventure-shop-menu']
+            : this.victoryContinueConfirmationActive
             ? ['victory-continue-confirmation']
             : this.victoryScreenActive
                 ? ['victory-screen']
@@ -4030,7 +3975,7 @@ export class Game {
         const right = gp.buttons[15].pressed || ix > 0.5;
 
         const direction = up ? 'up' : down ? 'down' : left ? 'left' : right ? 'right' : null;
-        const current = activeMenu.querySelector('.focused') || buttons[this.menuIndex] || buttons[0];
+        const current = buttons.find(button => button.classList.contains('focused')) || buttons[this.menuIndex] || buttons[0];
         const target = direction ? this.findSpatialMenuTarget(current, buttons, direction) : current;
         const changed = target !== current;
         this.menuIndex = Math.max(0, buttons.indexOf(target));
@@ -4042,10 +3987,11 @@ export class Game {
                 if (i === this.menuIndex) btn.classList.add('focused');
                 else btn.classList.remove('focused');
             });
+            if (this.isShopMenuOpen) target.focus();
         }
 
         // Selection (A / Button 0)
-        if (gp.buttons[0].pressed) {
+        if (this.isShopMenuOpen ? shopConfirmPressed : gp.buttons[0].pressed) {
             const selectedBtn = buttons[this.menuIndex];
             if (selectedBtn) {
                 selectedBtn.click();
@@ -4168,15 +4114,15 @@ export class Game {
                 player.previousX = player.x;
                 player.previousY = player.y;
                 if (this.coopPilots && !player.isNPC) {
-                    const input = this.coopInputs.get(-player.id);
-                    const actions = input?.actions || [];
-                    for (const { value: action, aim, distance } of actions) {
+                    const received = this.coopInputs.get(-player.id);
+                    const input = received?.shopOpen ? null : received;
+                    if (received?.shopOpen) player.clearAimLock();
+                    for (const { value: action, aim, distance } of received?.actions || []) {
                         const [kind, product] = action.split(':');
-                        if (kind === 'weapon') this.handleSector0ShopWeaponIntent(product, player);
-                        if (kind === 'select') this.handleSector0ShopSelectionIntent(product, player);
-                        if (kind === 'utility') this.handleUtilityShopIntent(product, player);
-                        if (kind === 'modify') this.handleShipModificationIntent(product, player);
-                        if (kind === 'round') this.handleSpaceBarRoundIntent(player);
+                        if (['weapon', 'select', 'utility', 'modify'].includes(kind)) {
+                            this.handleAdventureShopAction(kind, product, player);
+                        }
+                        if (!input) continue;
                         if (kind === 'ability') this.activateUtilityIntent(player, product);
                         if (action === 'reload') this.handleManualReload(player.id);
                         if (action === 'unlock') player.clearAimLock();
@@ -4187,6 +4133,7 @@ export class Game {
                             if (target) player.beginAimLock(target);
                         }
                     }
+                    const actions = input?.actions || [];
                     if (input?.controller) {
                         if (player.updateControllerAimLockTrigger(input.trigger,
                             CONTROLLER_LOCK_ACQUIRE_THRESHOLD, CONTROLLER_LOCK_RELEASE_THRESHOLD)) {
@@ -4205,6 +4152,10 @@ export class Game {
                     Game.prototype.applyBeamHookConstraint.call(this, player);
                     if (missileIntent) this.handleMissileFire(player.id);
                     if (input?.fire || actions.some(action => action.value === 'fire-press')) this.handleFire(player.id);
+                } else if (this.isShopMenuOpen && !player.isNPC) {
+                    this.updateGamepadUtilityIntents(player, this.getAssignedGamepad(player, gamepads));
+                    this.updateHeldUtilityIntents(player);
+                    player.update(dt, { worldRules, pilotIntent: {} });
                 } else if (player.id <= 2 && !player.isNPC) {
                     const oldPrestigeLevel = player.prestigeLevel;
                     const inputCamera = player.id === 1 ? this.getPlayerOneCamera() : this.camera;
@@ -4636,7 +4587,6 @@ export class Game {
                 || (direction < 0 && across < door.boundaryCoordinate - clearance)) {
                 Game.prototype.unindexExperimentalEntity.call(this, 'players', player, previousRoomId);
                 player.roomId = candidateId;
-                if (candidate.roomNumber > 0) player.experimentalLastCombatRoomId = candidate.id;
                 Game.prototype.indexExperimentalEntity.call(this, 'players', player);
                 break;
             }
@@ -6021,10 +5971,7 @@ export class Game {
                     rooms: this.experimentalRooms,
                     hazards: this.hazards,
                     gameMode: this.gameState,
-                    shopEligible: Boolean(Game.prototype.getHumanSector0InteractionArea.call(this)),
-                    shopMenuOpen: this.isShopMenuOpen || Boolean(this.coopShopVisible),
-                    weaponShopOpen: this.activeSector0Shop === 'WEAPONS_SHOP',
-                    currentArea: this.experimentalRooms?.find(area => area.id === this.players[0]?.roomId) || null,
+                    shop: this.gameState === GAME_MODE.EXPERIMENTAL ? ADVENTURE_SHOP : null,
                     profileName: this.coopViewActive ? this.players[0]?.name : this.gameState === GAME_MODE.EXPERIMENTAL
                         && Number.isInteger(this.selectedExperimentalProfileSlot)
                         ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)?.name || null

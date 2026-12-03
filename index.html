@@ -153,30 +153,38 @@
         background: rgba(0, 255, 255, 0.2);
         color: #00ffff;
       }
-      [data-sector-0-shop-menu] {
-        position: absolute; inset: 0; z-index: 25; display: flex;
-        align-items: center; justify-content: center; pointer-events: none;
-        background: linear-gradient(to bottom, rgba(0, 0, 0, 0.86) 0 84%, rgba(0, 0, 0, 0.35) 94%, transparent 100%);
+      #btn-adventure-shop-open {
+        position: absolute; z-index: 19; bottom: 18%; left: 50%; transform: translateX(-50%);
+        margin: 0; width: auto;
       }
-      [data-sector-0-shop-menu].hidden { display: none; }
-      .shop-panel { width: 620px; padding: 32px; border: 2px solid #00ffff; background: #050505; box-shadow: 0 0 30px rgba(0,255,255,.45); pointer-events: auto; }
+      #btn-adventure-shop-open[hidden], #adventure-shop-menu.hidden { display: none; }
+      #adventure-shop-menu {
+        position: absolute; inset: 0; z-index: 25; display: flex; box-sizing: border-box; padding: 12px;
+        align-items: center; justify-content: center;
+        background: rgba(0, 0, 0, 0.48);
+      }
+      .shop-panel {
+        box-sizing: border-box; width: min(620px, 100%); max-height: 100%; overflow: auto;
+        padding: clamp(12px, 3.3vw, 32px); border: 2px solid #00ffff; background: #050505;
+        box-shadow: 0 0 30px rgba(0,255,255,.45);
+      }
       .shop-panel h2, .shop-balance { text-align: center; color: #00ffff; letter-spacing: .15rem; }
-      .shop-grid { display: grid; gap: 10px; margin: 24px 0; }
-      .shop-row { display: grid; grid-template-columns: 150px 1fr; gap: 16px; align-items: center; }
-      .shop-row-three-column { grid-template-columns: 110px 1fr 110px; }
-      .shop-stub-value { color: #00ffff; font: bold 1rem Orbitron, sans-serif; text-align: center; }
-      .shop-price { color: #fff; font: bold 1.15rem Orbitron, sans-serif; text-align: right; }
-      .shop-upgrade { width: 100%; margin: 0; padding: .7rem 1rem; font-size: 1rem; }
+      .shop-panel h2 { margin: 0 0 12px; }
+      .shop-tabs { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 6px; margin: 16px 0; }
+      .shop-tabs .menu-button { width: 100%; margin: 0; padding: .55rem .2rem; font-size: clamp(.7rem, 2.2vw, 1rem); }
+      .shop-tabs [aria-selected="true"] { background: rgba(0,255,255,.24); box-shadow: inset 0 -3px #00ffff; }
+      .shop-grid { display: grid; gap: 8px; margin: 16px 0; }
+      .shop-row { display: grid; grid-template-columns: minmax(50px, 22%) 1fr; gap: 8px; align-items: center; }
+      .shop-row-three-column { grid-template-columns: minmax(48px, 17%) 1fr minmax(48px, 17%); }
+      .shop-stub-value { color: #00ffff; font: bold clamp(.7rem, 2vw, 1rem) Orbitron, sans-serif; text-align: center; }
+      .shop-price { color: #fff; font: bold clamp(.75rem, 2vw, 1.1rem) Orbitron, sans-serif; text-align: right; }
+      .shop-upgrade { width: 100%; margin: 0; padding: .6rem .45rem; font-size: clamp(.75rem, 2.3vw, 1rem); }
       .shop-upgrade:disabled { border-color: #555; color: #777; box-shadow: none; }
-      #sector-0-shop-weapon-selector {
-        position: absolute; z-index: 26; left: 50%; bottom: 7%; transform: translateX(-50%);
-        display: flex; flex-direction: column; align-items: center; gap: 10px;
-        color: #00ffff; font: bold 1rem Orbitron, sans-serif; pointer-events: auto;
-      }
-      #sector-0-shop-weapon-selector.hidden, .shop-weapon-choice.hidden { display: none; }
-      .shop-weapon-choices { display: flex; gap: 8px; }
-      .shop-weapon-choice { width: 110px; margin: 0; padding: .65rem .4rem; font-size: .72rem; background: rgba(0,0,0,.85); }
-      .shop-weapon-choice.selected { border-width: 3px; color: #fff; background: rgba(0,255,255,.2); box-shadow: 0 0 15px rgba(0,255,255,.65); }
+      .shop-weapon-selector { color: #00ffff; font: bold .9rem Orbitron, sans-serif; text-align: center; }
+      .shop-weapon-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+      .shop-weapon-choice { width: auto; margin: 0; padding: .55rem .45rem; font-size: .72rem; }
+      .shop-weapon-choice.selected { border-width: 3px; color: #fff; background: rgba(0,255,255,.2); }
+      #btn-adventure-shop-close { display: block; width: auto; margin: 16px auto 0; font-size: .9rem; }
       #main-menu {
         --notebook-height: min(110vh, 140vw);
 
@@ -984,10 +992,17 @@
       </div>
     </div>
 
-    <div id="sector-0-shop-menu" class="hidden" data-sector-0-shop-menu role="dialog" aria-modal="true" aria-labelledby="sector-0-shop-title">
+    <button type="button" id="btn-adventure-shop-open" class="menu-button" aria-keyshortcuts="Space" hidden>Open Shop</button>
+    <div id="adventure-shop-menu" class="hidden" role="dialog" aria-modal="true" aria-labelledby="adventure-shop-title">
       <div class="shop-panel">
-        <h2 id="sector-0-shop-title">Sector 0 Shop</h2>
-        <div id="sector-0-shop-balance" class="shop-balance">Scrap - 0</div>
+        <h2 id="adventure-shop-title">Sector 1 Shop</h2>
+        <div id="adventure-shop-balance" class="shop-balance">Scrap - 0</div>
+        <div class="shop-tabs" role="tablist" aria-label="Shop category">
+          <button type="button" class="menu-button" id="shop-tab-weapons" role="tab" aria-selected="true" aria-controls="shop-weapons" data-shop-tab="weapons">Weapons</button>
+          <button type="button" class="menu-button" id="shop-tab-utilities" role="tab" aria-selected="false" aria-controls="shop-utilities" data-shop-tab="utilities">Utilities</button>
+          <button type="button" class="menu-button" id="shop-tab-modifications" role="tab" aria-selected="false" aria-controls="shop-modifications" data-shop-tab="modifications">Ship Modifications</button>
+        </div>
+        <div id="shop-weapons" role="tabpanel" aria-labelledby="shop-tab-weapons" data-shop-panel="weapons">
         <div class="shop-grid">
           <div class="shop-row"><span class="shop-price">100</span><button class="menu-button shop-upgrade" data-shop-weapon="Antigun">Antigun</button></div>
           <div class="shop-row"><span class="shop-price">100</span><button class="menu-button shop-upgrade" data-shop-weapon="Doublegun">Doublegun</button></div>
@@ -996,14 +1011,19 @@
           <div class="shop-row"><span class="shop-price">1,000</span><button class="menu-button shop-upgrade" data-shop-weapon="Orb">Orb</button></div>
           <div class="shop-row"><span class="shop-price">5,000</span><button class="menu-button shop-upgrade" data-shop-weapon="Ghost">Ghost</button></div>
         </div>
-        <div style="text-align:center"><button class="menu-button" id="btn-sector-0-shop-back">BACK</button></div>
-      </div>
-    </div>
-
-    <div id="utility-shop-menu" class="hidden" data-sector-0-shop-menu role="dialog" aria-modal="true" aria-labelledby="utility-shop-title">
-      <div class="shop-panel">
-        <h2 id="utility-shop-title">Purchase Utility</h2>
-        <div id="utility-shop-balance" class="shop-balance">Scrap - 0</div>
+          <div class="shop-weapon-selector" aria-label="Select primary weapon">
+            <span>Select Weapon</span>
+            <div class="shop-weapon-choices">
+              <button class="menu-button shop-weapon-choice" data-shop-select-weapon="Ballistic" aria-pressed="false">Ballistic</button>
+              <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Antigun" aria-pressed="false">Antigun</button>
+              <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Doublegun" aria-pressed="false">Doublegun</button>
+              <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Laser" aria-pressed="false">Laser</button>
+              <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Orb" aria-pressed="false">Orb</button>
+              <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Ghost" aria-pressed="false">Ghost</button>
+            </div>
+          </div>
+        </div>
+        <div id="shop-utilities" class="hidden" role="tabpanel" aria-labelledby="shop-tab-utilities" data-shop-panel="utilities">
         <div class="shop-grid">
           <div class="shop-row shop-row-three-column"><span class="shop-price">500</span><button class="menu-button shop-upgrade" data-shop-utility="Boost">Boost</button><span class="shop-stub-value">Spacebar</span></div>
           <div class="shop-row shop-row-three-column"><span class="shop-price">500</span><button class="menu-button shop-upgrade" data-shop-utility="Emergency Break">Emergency Break</button><span class="shop-stub-value">Q</span></div>
@@ -1012,25 +1032,8 @@
           <div class="shop-row shop-row-three-column"><span class="shop-price">5000</span><button class="menu-button shop-upgrade" data-shop-utility="4d Jacob's Ladder">4d Jacob's Ladder</button><span class="shop-stub-value">3</span></div>
           <div class="shop-row shop-row-three-column"><span class="shop-price">10000</span><button class="menu-button shop-upgrade" data-shop-utility="1/100 Black Hole">1/100 Black Hole</button><span class="shop-stub-value">4</span></div>
         </div>
-        <div style="text-align:center"><button class="menu-button" data-stub-shop-back>BACK</button></div>
-      </div>
-    </div>
-
-    <div id="space-bar-menu" class="hidden" data-sector-0-shop-menu role="dialog" aria-modal="true" aria-labelledby="space-bar-title">
-      <div class="shop-panel">
-        <h2 id="space-bar-title">The Space Bar</h2>
-        <div id="space-bar-balance" class="shop-balance">Scrap - 0</div>
-        <div class="shop-grid">
-          <div class="shop-row"><span id="space-bar-round-price" class="shop-price">—</span><button id="btn-buy-round" class="menu-button shop-upgrade">Buy A Round</button></div>
         </div>
-        <div style="text-align:center"><button class="menu-button" data-stub-shop-back>BACK</button></div>
-      </div>
-    </div>
-
-    <div id="ship-modification-menu" class="hidden" data-sector-0-shop-menu role="dialog" aria-modal="true" aria-labelledby="ship-modification-title">
-      <div class="shop-panel">
-        <h2 id="ship-modification-title">Modify Ship</h2>
-        <div id="ship-modification-balance" class="shop-balance">Scrap - 0</div>
+        <div id="shop-modifications" class="hidden" role="tabpanel" aria-labelledby="shop-tab-modifications" data-shop-panel="modifications">
         <div class="shop-grid">
           <div class="shop-row"><span class="shop-price">500</span><button class="menu-button shop-upgrade" data-ship-modification="shield">Increase Shield</button></div>
           <div class="shop-row"><span class="shop-price">500</span><button class="menu-button shop-upgrade" data-ship-modification="shieldRecharge">Increase Shield Recharge Rate</button></div>
@@ -1042,18 +1045,8 @@
           <div class="shop-row"><span class="shop-price">500</span><button class="menu-button shop-upgrade" data-ship-modification="acceleration">Increase Acceleration</button></div>
           <div class="shop-row"><span class="shop-price">500</span><button class="menu-button shop-upgrade" data-ship-modification="maxSpeed">Increase Max Speed</button></div>
         </div>
-        <div style="text-align:center"><button class="menu-button" data-stub-shop-back>BACK</button></div>
-      </div>
-    </div>
-
-    <div id="sector-0-shop-weapon-selector" class="hidden" aria-label="Select primary weapon">
-      <span>Select Weapon</span>
-      <div class="shop-weapon-choices">
-        <button class="menu-button shop-weapon-choice" data-shop-select-weapon="Ballistic" aria-pressed="false">Ballistic</button>
-        <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Antigun" aria-pressed="false">Antigun</button>
-        <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Doublegun" aria-pressed="false">Doublegun</button>
-        <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Laser" aria-pressed="false">Laser</button>
-        <button class="menu-button shop-weapon-choice hidden" data-shop-select-weapon="Orb" aria-pressed="false">Orb</button>
+        </div>
+        <button type="button" class="menu-button" id="btn-adventure-shop-close">BACK</button>
       </div>
     </div>
 
@@ -1085,7 +1078,6 @@
     <script src="https://storage.googleapis.com/rosebud_staticfiles/OGP.js"></script>
     <section id="coop-flight" hidden style="position: fixed; top: 12px; right: 12px; z-index: 10000; text-align: right;">
       <button type="button">Leave Co-op</button>
-      <div data-coop-shop></div>
     </section>
 </body>
 </html>

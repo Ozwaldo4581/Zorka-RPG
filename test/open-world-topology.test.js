@@ -141,7 +141,7 @@ test('a fresh pilot crosses every normal entrance both ways with sector encounte
     game.players.push(pilot);
     assert.equal(pilot.level, 0);
     assert.equal(pilot.totalXP, 0);
-    assert.equal(game.experimentalEncounterStates.size, 8);
+    assert.equal(game.experimentalEncounterStates.size, 7);
 
     for (const door of game.experimentalDoors.filter(door => !door.shortcutId)) {
         const [first, second] = door.roomIds.map(id => game.getExperimentalRoom(id));
@@ -232,13 +232,10 @@ test('the co-op host advances a pilot across an open entrance independently of a
     simulation.admit(2);
     const { game } = simulation;
     const [pilot, guest] = game.players.filter(player => !player.isNPC);
-    game.players = [pilot, guest];
-    game.asteroids = [];
-    game.hazards = [];
-    game.initializeExperimentalRooms(makeAreas());
     Object.assign(pilot, { x: 4800, y: 5399, vy: 360, roomId: roomId(1) });
+    game.unindexExperimentalEntity('players', guest);
     Object.assign(guest, { x: 18400, y: -6700, roomId: roomId(7) });
-    for (const player of game.players) game.indexExperimentalEntity('players', player);
+    game.indexExperimentalEntity('players', guest);
     for (let frame = 0; frame < 12; frame++) simulation.step(1 / 60, new Map());
     assert.equal(pilot.roomId, corridorId(1, 2));
     assert.equal(guest.roomId, roomId(7));

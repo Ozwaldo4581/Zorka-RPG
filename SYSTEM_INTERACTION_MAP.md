@@ -18,13 +18,9 @@ On blur, visibility change, modal transition or death, use existing input/lock r
 
 ## World → areas → entities
 
-`world/experimental_rooms.js` immutable geometry/roles → Game initializes Sector 1 and four terminal Sector 0 areas → spawn/setup → canonical entity arrays → derived area/spatial indexes → candidate queries → collision/render/minimap/audio consumers.
+`world/experimental_rooms.js` → Game initializes the nine sectors and connecting hallways → starter entities enter canonical arrays → derived wall and area indexes → collision, rendering, minimap, and audio queries.
 
-The human can traverse a connected entrance in either direction; terminal dead ends have no onward destination. Area/collision-category rules determine what may cross. Update authoritative membership before derived indexes; do not add duplicate geometry in presentation.
-
-The prepared nine-sector layout goes through the same area initialization. Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain the current collision rules. The host bypasses presentation-only dialogue updates, so hallway traversal has no dependency on browser scenery assets. See [the topology cutover notes](ARCHITECTURE_OVERVIEW.md#open-world-topology-foundation).
-
-Encounter state (`Game`) → desired ordinary NPC count/level → ordinary NPC spawn/reconciliation → canonical players and indexes. Confirmed ordinary NPC death → canonical removal → reconcile target. Specters and Spraaks are special categories, excluded from ordinary population; preserve their own lifetime/behavior and reward rules.
+Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain their collision filtering. Starter asteroid and satellite populations use the existing RPG density and replacement rules. Spraak level comes from the starter sector definition. The host bypasses presentation-only dialogue updates.
 
 ## Combat → progression and feedback
 
@@ -32,11 +28,9 @@ Collision or valid attack → `Game.hitTarget()` / `resolvePlayerDamage()` → s
 
 Confirmed damage drives combat music state; player health drives critical feedback. Presentation reads results and cannot award XP, change HP or determine death. Environmental destruction, ordinary NPC rewards, Specter rewards and Spraak rewards are separate paths. Scrap debris collection is a human-overlap pickup → Player Scrap, not a damage or aim-lock event. Lifetime expiration removes entities/index entries without a combat reward.
 
-## Economy → purchases → encounter escalation
+## Economy → purchases → progression
 
-Human room membership + semantic area role → Game interaction intent (Space in the current keyboard route) → eligible modal and offer → verify area, ownership/tier/cap and Scrap → atomic commit → Player-owned purchase/equipment/utility state → profile save → menu/HUD refresh.
-
-The Space Bar is a special transaction: `handleSpaceBarRoundIntent()` spends 100 Scrap times the current Game-owned encounter `npcLevel`, then increments that level, reconciles ordinary population and saves. The menu price and the numeral behind the Space Bar prompt both derive from that encounter. It does not directly grant a Player RPG level. Weapons, Utility and Ship Modification purchases mutate the corresponding Player-owned progression state. Failed transactions do not mutate gameplay state. Free primary selection is distinct from a paid weapon purchase.
+Pilot in the Sector 1 shop radius → open the shared overlay → choose a tab and submit an action → Game verifies position, eligibility, and Scrap → update Player progression → save the solo profile or project the new state in the co-op snapshot. The world continues to advance while the overlay consumes the shopper's controls.
 
 Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets/world as required → derived feedback. Keep cooldowns and ownership consistent through death; for Scrap Magnet, holding **Tab** during gameplay sets Player’s held intent. Game redirects eligible debris within Player’s 13-length range while primary fire remains available, then normal pickup handles collection. Standard Xbox **RB** holds the same intent, and **Y** holds Beam Hook against the current aim lock. The held inputs clear on release. Menus take priority over controller utility input. Menus and editable fields retain normal Tab navigation.
 
@@ -46,17 +40,17 @@ Confirmed human death → Game captures pre-death Scrap into `pendingSpecterReco
 
 Rewarded respawn Specter kill → `floor(specterRecoveryScrap * 0.1)` debris at death position; other Specters derive the same fraction from current human Scrap. No Specter XP and no duplicate reward. Expiration/removal follows canonical/index cleanup rather than the rewarded kill path.
 
-Game coordinates `Player.getPersistentProgressionSnapshot()` plus encounter and compatibility fields → `ExperimentalProfileStore` normalization/localStorage. Loading reverses the flow: stored snapshot → normalize → Player applies owned progression and Game restores encounter state → rebuild runtime world. No DOM-derived save state; no transient entity/index serialization as a second world owner.
+Game coordinates `Player.getPersistentProgressionSnapshot()` plus encounter and compatibility fields → `ExperimentalProfileStore` normalization/localStorage. Loading reverses the flow: stored snapshot → normalize → Player applies owned progression → initialize runtime world. No DOM-derived save state; no transient entity/index serialization as a second world owner.
 
 ## Verification seams
 
 | Flow | Focused test references (under `test/`) |
 | --- | --- |
 | Startup/profile controls | `startup-runtime.test.js`, `rpg-save-toast-damage.test.js` |
-| Topology and ordinary population | `adventure-single-sector.test.js`, `open-world-topology.test.js`, `spatial-hash.test.js` |
+| Topology and ordinary population | `adventure-runtime.test.js`, `open-world-topology.test.js`, `spatial-hash.test.js` |
 | Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
-| Economy and persistence | `sector-0-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
+| Economy and persistence | `adventure-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
 | Specter/Spraak lifecycle | `specter-lifetime-population.test.js`, `spraak.test.js` |
 | Utility state and range | `utility-abilities.test.js` |
 | Audio and damage feedback | `combat-music.test.js`, `player-health.test.js`, `progression-feedback.test.js` |

@@ -39,8 +39,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     let movementPointer;
     let touchMovement = [0, 0];
     let lastStatus;
-    let shopKey;
-    const shop = panel.querySelector('[data-coop-shop]');
 
     function readCredential(room) {
         try {
@@ -61,29 +59,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         }
     }
 
-    function drawShop(pilot) {
-        const key = JSON.stringify([frame.shop, pilot.scrap]);
-        if (key === shopKey) return;
-        shopKey = key;
-        shop.replaceChildren();
-        if (!frame.shop) return;
-        const title = document.createElement('strong');
-        title.textContent = frame.shop.name;
-        shop.append(title);
-        for (const offer of frame.shop.offers) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = offer.price ? `${offer.label} (${offer.price} Scrap)` : offer.label;
-            button.disabled = offer.price > pilot.scrap;
-            button.addEventListener('click', () => {
-                actions.push(offer.action);
-                sendInput();
-                canvas.focus();
-            });
-            shop.append(button);
-        }
-    }
-
     function showJoin(message = '') {
         socket = null;
         if (game.coopViewActive) {
@@ -91,7 +66,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
             game.coopShipPose = undefined;
             game.coopProjectilePose = undefined;
             shipMotion = undefined;
-            game.coopShopVisible = false;
+            game.coopShopAvailable = false;
             game.returnToMenu();
             canvas.removeAttribute('tabindex');
             canvas.removeAttribute('aria-label');
@@ -112,32 +87,38 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     function sendInput() {
         if (!frame || socket?.readyState !== WebSocket.OPEN) return;
         if (socket.bufferedAmount > 8192) return;
-        const focused = document.activeElement === canvas && document.hasFocus() && !document.hidden;
-        const pad = focused && game.p1ControlMode === 'GAMEPAD'
-            ? Array.from(game.getGamepads()).find(Boolean) : null;
-        const buttons = pad ? pad.buttons.map(button => button.pressed) : [];
+        const focused = !game.isShopMenuOpen && document.activeElement === canvas && document.hasFocus() && !document.hidden;
+        const pad = game.p1ControlMode === 'GAMEPAD' ? Array.from(game.getGamepads()).find(Boolean) : null;
+        const buttons = pad?.buttons.map(button => button.pressed) || [];
         for (const [index, action] of [[2, 'missile'], [1, 'ability:Space'], [4, 'ability:KeyQ'],
             [12, 'ability:Digit2'], [14, 'ability:Digit3'], [15, 'ability:Digit4']]) {
-            if (buttons[index] && !heldButtons[index]) actions.push(action);
+            if (focused && buttons[index] && !heldButtons[index]) actions.push(action);
         }
         heldButtons = buttons;
         const [leftX, leftY, rightX, rightY] = pad?.axes || [0, 0, 0, 0];
-        if (Math.abs(rightX) > 0.15 || Math.abs(rightY) > 0.15) aim = Math.atan2(rightY, rightX);
+        if (focused && (Math.abs(rightX) > 0.15 || Math.abs(rightY) > 0.15)) aim = Math.atan2(rightY, rightX);
         const stickActive = Math.abs(leftX) > 0.15 || Math.abs(leftY) > 0.15;
         do {
             socket.send(JSON.stringify({
                 type: 'input', seq: sequence++, aim, distance, action: actions.shift(),
+                shopOpen: game.isShopMenuOpen,
                 fire: focused && (pad ? Boolean(buttons[7]) : fire),
                 forward: !focused ? 0 : pad ? (stickActive ? leftY : 0)
                     : movementPointer ? touchMovement[1] : Number(keys.has('KeyS')) - Number(keys.has('KeyW')),
                 strafe: !focused ? 0 : pad ? (stickActive ? leftX : 0)
                     : movementPointer ? touchMovement[0] : Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-                trigger: pad?.buttons[6]?.value || Number(Boolean(buttons[6])), controller: Boolean(pad), touch: Boolean(movementPointer),
+                trigger: focused ? pad?.buttons[6]?.value || 0 : 0,
+                controller: focused && Boolean(pad), touch: focused && Boolean(movementPointer),
                 axes: game.movementAxisMode, magnet: focused && (keys.has('Tab') || Boolean(buttons[5])),
                 hook: focused && (keys.has('Digit1') || Boolean(buttons[3]))
             }));
         } while (actions.length);
     }
+
+    game.sendCoopShopAction = action => {
+        actions.push(action);
+        sendInput();
+    };
 
     document.getElementById('btn-coop-open').addEventListener('click', () => showJoin());
     document.getElementById('btn-coop-back').addEventListener('click', () => {
@@ -195,7 +176,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 game.coopProjectilePose = shipMotion.pose;
                 lastSnapshotAt = -Infinity;
                 lastEvent = message.world.events.at(-1)?.sequence || 0;
-                shopKey = null;
                 canvas.focus();
             } else if (message.type === 'rejected') {
                 lastStatus = reasons[message.reason] || 'The host rejected the connection.';
@@ -217,7 +197,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 if (pilot?.isDead) shipMotion.clearAim();
                 lastSnapshotAt = now;
                 if (pilot) {
-                    drawShop(pilot);
                     for (const event of frame.events) {
                         if (event.sequence <= lastEvent) continue;
                         lastEvent = event.sequence;
@@ -235,7 +214,11 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     });
 
     canvas.addEventListener('keydown', event => {
-        if (!frame) return;
+        if (!frame || game.isShopMenuOpen) return;
+        if (event.code === 'Space' && !event.repeat && game.openAdventureShop()) {
+            event.preventDefault();
+            return;
+        }
         if (['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'KeyQ', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
             event.preventDefault();
             keys.add(event.code);
@@ -270,7 +253,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         distance = Math.hypot(x, y) / DEFAULT_GAMEPLAY_ZOOM;
     });
     canvas.addEventListener('mousedown', event => {
-        if (!frame || event.sourceCapabilities?.firesTouchEvents) return;
+        if (!frame || game.isShopMenuOpen || event.sourceCapabilities?.firesTouchEvents) return;
         canvas.focus();
         if (event.button === 0) {
             fire = true;
@@ -286,7 +269,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         sendInput();
     });
     canvas.addEventListener('pointerdown', event => {
-        if (!frame || event.pointerType !== 'touch') return;
+        if (!frame || game.isShopMenuOpen || event.pointerType !== 'touch') return;
         canvas.focus();
         canvas.setPointerCapture(event.pointerId);
         if (event.offsetX < canvas.clientWidth / 2 && !movementPointer) {

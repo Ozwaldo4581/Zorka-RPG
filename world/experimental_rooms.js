@@ -15,15 +15,12 @@ export const EXPERIMENTAL_HALLWAY_LENGTH = 4000;
 // A 960-unit entrance plus 240 units of wall shoulder on either side gives
 // transformed human ships ample room to turn and slide without widening doors.
 export const EXPERIMENTAL_HALLWAY_WIDTH = 1440;
-// The terminal Sector 0 hallway is intentionally half the width of a major
-// connector. Its depth derives from this single tuning dimension.
-export const EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH = EXPERIMENTAL_HALLWAY_WIDTH / 2;
-export const EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH = EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH * 2;
 const DOOR_TRANSITION_TOLERANCE = 16;
 export const EXPERIMENTAL_WALL_INDEX_CELL_SIZE = 512;
 const FULL_ARENA_POPULATION = Object.freeze({
     densitySource: 'ARENA_OPTIONS', scale: 'FULL_ARENA', independentlyResolved: true
 });
+const STARTER_POPULATION = Object.freeze({ ...FULL_ARENA_POPULATION, ordinaryNPCsAllowed: false });
 const BBG_ONLY_POPULATION = Object.freeze({
     ...FULL_ARENA_POPULATION, ordinaryNPCsAllowed: false, specialEncounterNPCsAllowed: true
 });
@@ -79,20 +76,10 @@ export function getSector9BBGAnchorWorldPosition(room, anchor) {
 }
 
 export const EXPERIMENTAL_AREA_TYPE = Object.freeze({ ROOM: 'ROOM', HALLWAY: 'HALLWAY' });
-export const EXPERIMENTAL_AREA_ROLE = Object.freeze({
-    WEAPONS_SHOP: 'WEAPONS_SHOP',
-    UTILITY_SHOP: 'UTILITY_SHOP',
-    SHIP_MODIFICATION: 'SHIP_MODIFICATION',
-    SPACE_BAR: 'SPACE_BAR'
+export const EXPERIMENTAL_STARTER_ROOM_ID = 'experimental-room-1';
+export const ADVENTURE_SHOP = Object.freeze({
+    roomId: EXPERIMENTAL_STARTER_ROOM_ID, x: 2400, y: 1350, radius: 450
 });
-export const SECTOR_0_SHOP_NAME = 'Sector 0 Shop';
-
-export function isSector0ShopArea(areaOrId, areas = []) {
-    const area = typeof areaOrId === 'string'
-        ? areas.find(candidate => candidate.id === areaOrId)
-        : areaOrId;
-    return area?.role === EXPERIMENTAL_AREA_ROLE.WEAPONS_SHOP;
-}
 
 export const EXPERIMENTAL_SHORTCUT_ID = Object.freeze({
     SECTOR_1_TO_4: 'sector-1-to-4',
@@ -110,15 +97,6 @@ const ROUTE = Object.freeze([
     [1, 2, 'DOWN'], [2, 3, 'LEFT'], [3, 4, 'UP'], [4, 5, 'UP'],
     [5, 6, 'RIGHT'], [6, 7, 'RIGHT'], [7, 8, 'DOWN'], [8, 9, 'DOWN']
 ]);
-
-export function createExperimentalRoomProgression(roomNumber) {
-    const normalizedRoomNumber = Math.max(1, Math.floor(Number(roomNumber) || 1));
-    return Object.freeze({
-        roomNumber: normalizedRoomNumber,
-        npcCount: 1 + 2 * (normalizedRoomNumber - 1),
-        npcLevel: normalizedRoomNumber
-    });
-}
 
 export function createExperimentalArea({
     id, areaType, roomNumber, bounds, walls = [], spawnExclusionRegions = [], entrances = [], connectedAreaIds = [], population = null, ...properties
@@ -459,7 +437,8 @@ function buildExperimentalAreas(shells, connections) {
 }
 
 export function createExperimentalOpenWorldAreas(roomWidth, roomHeight) {
-    const rooms = new Map([[1, createRoomShell(1, 0, 0, roomWidth, roomHeight)]]);
+    const starter = { ...createRoomShell(1, 0, 0, roomWidth, roomHeight), population: STARTER_POPULATION, spraakLevel: 1 };
+    const rooms = new Map([[1, starter]]);
     const hallways = [];
     const connections = [];
     for (const [from, to, direction] of ROUTE) {
@@ -479,59 +458,6 @@ export function createExperimentalOpenWorldAreas(roomWidth, roomHeight) {
             createConnection(hallway, rooms.get(shortcut.destinationRoomNumber)));
     }
     return buildExperimentalAreas([...rooms.values(), ...hallways], connections);
-}
-
-export function createExperimentalAreas(roomWidth, roomHeight) {
-    const roomShell = {
-        ...createRoomShell(1, 0, 0, roomWidth, roomHeight),
-        ...createExperimentalRoomProgression(1),
-        npcAggressionSource: 'ARENA_OPTIONS'
-    };
-    const roomBounds = roomShell.bounds;
-    const terminalDefinitions = [
-        {
-            id: 'experimental-sector-0-weapons-shop', role: EXPERIMENTAL_AREA_ROLE.WEAPONS_SHOP,
-            name: SECTOR_0_SHOP_NAME, displayText: 'Purchase Weapons', interaction: 'WEAPONS_SHOP',
-            bounds: boundsAt(roomBounds.left - EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH,
-                (roomBounds.top + roomBounds.bottom - EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH) / 2,
-                EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH, EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH)
-        },
-        {
-            id: 'experimental-sector-0-utility-shop', role: EXPERIMENTAL_AREA_ROLE.UTILITY_SHOP,
-            name: 'Sector 0 Utility', displayText: 'Purchase Utility', interaction: 'UTILITY_SHOP',
-            bounds: boundsAt((roomBounds.left + roomBounds.right - EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH) / 2,
-                roomBounds.top - EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH,
-                EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH, EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH)
-        },
-        {
-            id: 'experimental-sector-0-ship-modification', role: EXPERIMENTAL_AREA_ROLE.SHIP_MODIFICATION,
-            name: 'Sector 0 Ship Modification', displayText: 'Modify Ship', interaction: 'SHIP_MODIFICATION',
-            bounds: boundsAt(roomBounds.right,
-                (roomBounds.top + roomBounds.bottom - EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH) / 2,
-                EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH, EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH)
-        },
-        {
-            id: 'experimental-sector-0-space-bar', role: EXPERIMENTAL_AREA_ROLE.SPACE_BAR,
-            name: 'Sector 0 Space Bar', displayText: 'Buy a Round for the Bar',
-            detailText: 'Press Space Bar to Buy a Round for the Bar', interaction: 'SPACE_BAR',
-            bounds: boundsAt((roomBounds.left + roomBounds.right - EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH) / 2,
-                roomBounds.bottom,
-                EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH, EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH)
-        }
-    ];
-    const terminalShells = terminalDefinitions.map(definition => ({
-        ...createHallwayShell(definition.id, definition.bounds), ...definition
-    }));
-    const connections = terminalShells.map(shell => createConnection(roomShell, shell, EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH));
-    return buildExperimentalAreas([roomShell, ...terminalShells], connections);
-}
-
-export function createExperimentalRooms(worldWidth, worldHeight) {
-    return createExperimentalAreas(worldWidth, worldHeight).filter(area => area.areaType === EXPERIMENTAL_AREA_TYPE.ROOM);
-}
-
-export function createExperimentalHallways(worldWidth, worldHeight) {
-    return createExperimentalAreas(worldWidth, worldHeight).filter(area => area.areaType === EXPERIMENTAL_AREA_TYPE.HALLWAY);
 }
 
 export function createExperimentalDoors(areas) {
