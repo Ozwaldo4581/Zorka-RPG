@@ -6,7 +6,9 @@ Run the same revision on the host and browsers with protocol v7. Start in the ce
 
 ## Slice 6 milestone verification
 
-The [acceptance checklist](OPEN_WORLD_ACCEPTANCE.md) records the release evidence. Production Chromium tested the full world route in both directions in solo and co-op, with seeded doorway approaches followed by live flight through every hallway. The host and test clients used loopback. The transport probes queued ordered game messages and ACKs in both directions with one-way delays of 10 ± 3 ms, 45 ± 12 ms and 110 ± 30 ms. Those represent nominal round trips of 20, 90 and 220 ms. The simulation left TCP and WebSocket heartbeats on loopback and injected delay and jitter into gameplay messages. Actual internet-tunnel behavior remains open.
+The [acceptance checklist](OPEN_WORLD_ACCEPTANCE.md) records the release evidence. Production Chromium tested the full world route in both directions in solo and co-op, with seeded doorway approaches followed by live flight through every hallway. The host and test clients used loopback. The transport probes queued ordered game messages and ACKs in both directions with one-way delays of 10 ± 3 ms, 45 ± 12 ms and 110 ± 30 ms. Those represent nominal round trips of 20, 90 and 220 ms. The simulation left TCP and WebSocket heartbeats on loopback and injected delay and jitter into gameplay messages.
+
+The project owner subsequently confirmed that the production itch.io build connected through a free Cloudflare Quick Tunnel, four browser clients joined one room simultaneously, and all gameplay checks exercised in the initial multiplayer playtest passed. Testing with independent remote computers and internet connections remains outstanding. Maximum-density performance remains open, and single-player and multiplayer optimization will be handled separately.
 
 In a separate real-clock run, the full BBG formation returned **300.019 seconds** after confirmed defeat. The host spent 300.016 seconds without a connection, the reserved seat expired, and a fresh pilot received seven defenders on entering Sector 9.
 
@@ -105,7 +107,43 @@ All measured frames stayed below 128 KiB. No frame was rejected, and sampled out
 
 The Slice 2 suite count fell from 274 to 270 because 12 checks for the old terminals, Space Bar, global difficulty, or world reset were retired and eight checks for the live world, starter zone, shop, and save compatibility were added. Current tests still cover entrance geometry, traversal, collision categories, minimap projection, and purchase eligibility. Slice 3 adds regional population, lifecycle, and recipient snapshot coverage.
 
-## One-time internet setup
+## Account-free Cloudflare Quick Tunnel
+
+The owner playtest used Cloudflare's free Quick Tunnel. Install `cloudflared` on the host computer and run the following from the repository root in separate terminals.
+
+1. Start the co-op host with the exact HTTPS origin of the embedded game. In the owner test, the iframe's `location.origin` was `https://html-classic.itch.zone`. Check `location.origin` inside the game iframe again if the embed changes.
+
+   ```powershell
+   $env:ZORKA_COOP_ORIGINS = 'https://html-classic.itch.zone'
+   npm run host:coop
+   ```
+
+   In Bash, use `ZORKA_COOP_ORIGINS=https://html-classic.itch.zone npm run host:coop`.
+
+2. Start the Quick Tunnel and keep the process running during play.
+
+   ```sh
+   cloudflared tunnel --url http://localhost:8787
+   ```
+
+   Copy the temporary `*.trycloudflare.com` hostname printed by `cloudflared`. The printed URL uses HTTPS. Use the same hostname with `wss://` for the game build.
+
+3. Set `VITE_COOP_ENDPOINT` before building. When prompted, enter only the hostname printed by the running tunnel.
+
+   ```powershell
+   $tunnelHost = Read-Host 'Temporary Quick Tunnel hostname'
+   $env:VITE_COOP_ENDPOINT = "wss://$tunnelHost"
+   npm run build
+   Compress-Archive -Path dist\* -DestinationPath zorka-coop-itch.zip -Force
+   ```
+
+   In Bash, use `read -r -p 'Temporary Quick Tunnel hostname: ' tunnel_host` followed by `VITE_COOP_ENDPOINT="wss://$tunnel_host" npm run build`. ZIP the contents of `dist/` so `index.html` and `assets/` are at the archive root.
+
+4. Upload the production ZIP as an HTML5 build to the authorized itch.io project. Open the embed, choose **Join Co-op**, and use the room code and private host claim printed by the host. Share only the room code with guests.
+
+The build contains the WSS address passed to Vite. Whenever the temporary hostname changes, set the new WSS address, rebuild, create a fresh ZIP, and upload it to itch.io again. Keep the temporary hostname, room code, and private host claim out of tracked files.
+
+## Optional named Cloudflare Tunnel
 
 On the host computer, create a named Cloudflare Tunnel in the Cloudflare dashboard for a domain you manage. Add a published application route from a stable hostname such as `coop.example.com` to `http://127.0.0.1:8787`. In an elevated PowerShell window on that computer, use the dashboard's Windows install command to register the connector as a service.
 
@@ -144,7 +182,7 @@ Connections have 30 seconds to reclaim a reserved seat after loss. Enter the sam
 
 Initial checkout was clean on branch `work` at `c5ac2c8a9c0bd7dd482f458bb626049c17df689a`. The four focused Adventure suites passed 34 tests. The full baseline passed 258 tests and Vite produced the production build.
 
-The remote acceptance check requires the authorized itch.io test upload, the actual embed origin, a configured stable tunnel, and a browser outside the host network. Join from both browsers, regain focus in the embed, fly, fire, and confirm the same damage and kill. Interrupt the tunnel to exercise reconnection. Try a mismatched protocol version and verify the incompatible-build state.
+For the remaining independent-network check, use an authorized itch.io test upload, its actual embed origin, and a working Quick Tunnel or named tunnel. Join from a separate computer on another internet connection, regain focus in the embed, fly and fire, and confirm both pilots see the same damage and kill. Interrupt the tunnel to exercise reconnection. Try a mismatched protocol version and verify the incompatible-build state.
 
 The local host regressions compare one controlled solo and co-op encounter through a shot, shield damage, NPC destruction, XP and Scrap, human death and respawn. They cover simultaneous deaths, a repeat recovery Specter, allied aim and damage eligibility, concurrent admission, resume takeover, a fifth join, delayed snapshot acknowledgement, and projectile attribution after seat expiry. Co-op uses Adventure’s world renderer, camera and HUD, plus the existing audio engine. The original playtest used separate shop controls under protocol v3.
 
