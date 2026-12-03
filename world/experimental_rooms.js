@@ -149,6 +149,7 @@ export const EXPERIMENTAL_COLLISION_CATEGORY = Object.freeze({
 
 const point = (x, y) => Object.freeze({ x, y });
 const boundsAt = (left, top, width, height) => Object.freeze({ left, top, right: left + width, bottom: top + height });
+const roomIdFor = roomNumber => `experimental-room-${roomNumber}`;
 const wall = (id, x1, y1, x2, y2, isTwoSided = false) => Object.freeze({
     id, start: point(x1, y1), end: point(x2, y2), ...(isTwoSided ? { isTwoSided: true } : {})
 });
@@ -340,17 +341,20 @@ function hallwayBounds(source, direction) {
 
 export function createExperimentalShortcutDefinitions(roomWidth, roomHeight) {
     const sourceBounds = boundsAt(0, 0, roomWidth, roomHeight);
+    const sourceRoomId = roomIdFor(1);
     return Object.freeze(SHORTCUT_ROUTE.map(shortcut => {
         const destinationOrigin = nextRoomOrigin(sourceBounds, shortcut.direction, roomWidth, roomHeight);
         const destinationBounds = boundsAt(destinationOrigin.left, destinationOrigin.top, roomWidth, roomHeight);
         const corridorBounds = hallwayBounds(sourceBounds, shortcut.direction);
         const hallwayId = `experimental-shortcut-hallway-${shortcut.id}`;
-        const sourceGeometry = connectionGeometry({ id: 'experimental-room-1', bounds: sourceBounds }, { id: hallwayId, bounds: corridorBounds });
-        const destinationGeometry = connectionGeometry({ id: hallwayId, bounds: corridorBounds }, { id: `experimental-room-${shortcut.destinationRoomNumber}`, bounds: destinationBounds });
+        const destinationRoomId = roomIdFor(shortcut.destinationRoomNumber);
+        const hallway = { id: hallwayId, bounds: corridorBounds };
+        const sourceGeometry = connectionGeometry({ id: sourceRoomId, bounds: sourceBounds }, hallway);
+        const destinationGeometry = connectionGeometry(hallway, { id: destinationRoomId, bounds: destinationBounds });
         return Object.freeze({
             ...shortcut,
-            sourceRoomId: 'experimental-room-1',
-            destinationRoomId: `experimental-room-${shortcut.destinationRoomNumber}`,
+            sourceRoomId,
+            destinationRoomId,
             hallwayId,
             hallwayBounds: corridorBounds,
             sourceEntrance: Object.freeze({ role: 'LOCKED_SOURCE', ...sourceGeometry }),
@@ -403,9 +407,87 @@ function buildWalls(shell, entranceShells, interiorWalls = []) {
     return walls;
 }
 
+function createRoomShell(roomNumber, left, top, width, height) {
+    return {
+        roomNumber,
+        id: roomIdFor(roomNumber),
+        areaType: EXPERIMENTAL_AREA_TYPE.ROOM,
+        origin: point(left, top),
+        width, height,
+        bounds: boundsAt(left, top, width, height),
+        population: roomNumber === SECTOR_9_BBG_ENCOUNTER.roomNumber ? BBG_ONLY_POPULATION : FULL_ARENA_POPULATION
+    };
+}
+
+function createHallwayShell(id, bounds) {
+    return {
+        id, bounds, areaType: EXPERIMENTAL_AREA_TYPE.HALLWAY, roomNumber: 0,
+        origin: point(bounds.left, bounds.top),
+        width: bounds.right - bounds.left,
+        height: bounds.bottom - bounds.top
+    };
+}
+
+function createConnection(first, second, openingWidth = EXPERIMENTAL_ENTRANCE_WIDTH) {
+    return Object.freeze({
+        roomIds: Object.freeze([first.id, second.id]),
+        ...connectionGeometry(first, second),
+        openingWidth
+    });
+}
+
+function buildExperimentalAreas(shells, connections) {
+    return shells.map(shell => {
+        const entrances = connections.filter(connection => connection.roomIds.includes(shell.id));
+        const interior = buildInteriorLayout(shell);
+        const { left, top, right, bottom } = shell.bounds;
+        return createExperimentalArea({
+            ...shell,
+            walls: buildWalls(shell, entrances, interior.walls),
+            spawnExclusionRegions: interior.spawnExclusionRegions,
+            connectedAreaIds: entrances.map(entrance => entrance.roomIds.find(id => id !== shell.id)),
+            entrances,
+            wallCollisionThickness: EXPERIMENTAL_WALL_COLLISION_THICKNESS,
+            wallVisualCoreThickness: EXPERIMENTAL_WALL_VISUAL_CORE_THICKNESS,
+            collisionEpsilon: EXPERIMENTAL_WALL_SEPARATION_EPSILON,
+            maxCorrectionPasses: EXPERIMENTAL_WALL_MAX_CORRECTION_PASSES,
+            spawnRegion: shell.areaType === EXPERIMENTAL_AREA_TYPE.ROOM
+                ? Object.freeze({ left: left + SPAWN_INSET, top: top + SPAWN_INSET, right: right - SPAWN_INSET, bottom: bottom - SPAWN_INSET })
+                : null
+        });
+    });
+}
+
+export function createExperimentalOpenWorldAreas(roomWidth, roomHeight) {
+    const rooms = new Map([[1, createRoomShell(1, 0, 0, roomWidth, roomHeight)]]);
+    const hallways = [];
+    const connections = [];
+    for (const [from, to, direction] of ROUTE) {
+        const source = rooms.get(from);
+        const { left, top } = nextRoomOrigin(source.bounds, direction, roomWidth, roomHeight);
+        const destination = createRoomShell(to, left, top, roomWidth, roomHeight);
+        rooms.set(to, destination);
+
+        const hallway = createHallwayShell(`experimental-hallway-${from}-${to}`, hallwayBounds(source.bounds, direction));
+        hallways.push(hallway);
+        connections.push(createConnection(source, hallway), createConnection(hallway, destination));
+    }
+    for (const shortcut of createExperimentalShortcutDefinitions(roomWidth, roomHeight)) {
+        const hallway = { ...createHallwayShell(shortcut.hallwayId, shortcut.hallwayBounds), shortcut };
+        hallways.push(hallway);
+        connections.push(createConnection(rooms.get(1), hallway),
+            createConnection(hallway, rooms.get(shortcut.destinationRoomNumber)));
+    }
+    return buildExperimentalAreas([...rooms.values(), ...hallways], connections);
+}
+
 export function createExperimentalAreas(roomWidth, roomHeight) {
-    const roomId = 'experimental-room-1';
-    const roomBounds = boundsAt(0, 0, roomWidth, roomHeight);
+    const roomShell = {
+        ...createRoomShell(1, 0, 0, roomWidth, roomHeight),
+        ...createExperimentalRoomProgression(1),
+        npcAggressionSource: 'ARENA_OPTIONS'
+    };
+    const roomBounds = roomShell.bounds;
     const terminalDefinitions = [
         {
             id: 'experimental-sector-0-weapons-shop', role: EXPERIMENTAL_AREA_ROLE.WEAPONS_SHOP,
@@ -437,51 +519,11 @@ export function createExperimentalAreas(roomWidth, roomHeight) {
                 EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH, EXPERIMENTAL_SECTOR_0_DEAD_END_DEPTH)
         }
     ];
-    const roomShell = {
-        ...createExperimentalRoomProgression(1),
-        npcCount: 1,
-        npcLevel: 1,
-        id: roomId,
-        areaType: EXPERIMENTAL_AREA_TYPE.ROOM,
-        origin: point(0, 0),
-        width: roomWidth,
-        height: roomHeight,
-        bounds: roomBounds,
-        population: FULL_ARENA_POPULATION,
-        npcAggressionSource: 'ARENA_OPTIONS'
-    };
     const terminalShells = terminalDefinitions.map(definition => ({
-        ...definition, areaType: EXPERIMENTAL_AREA_TYPE.HALLWAY, roomNumber: 0,
-        origin: point(definition.bounds.left, definition.bounds.top),
-        width: definition.bounds.right - definition.bounds.left,
-        height: definition.bounds.bottom - definition.bounds.top
+        ...createHallwayShell(definition.id, definition.bounds), ...definition
     }));
-    const entrances = terminalShells.map(shell => Object.freeze({
-        ...connectionGeometry(roomShell, shell), openingWidth: EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH
-    }));
-    const wallProperties = {
-        wallCollisionThickness: EXPERIMENTAL_WALL_COLLISION_THICKNESS,
-        wallVisualCoreThickness: EXPERIMENTAL_WALL_VISUAL_CORE_THICKNESS,
-        collisionEpsilon: EXPERIMENTAL_WALL_SEPARATION_EPSILON,
-        maxCorrectionPasses: EXPERIMENTAL_WALL_MAX_CORRECTION_PASSES
-    };
-    return [createExperimentalArea({
-        ...roomShell,
-        walls: buildWalls(roomShell, entrances),
-        spawnExclusionRegions: [],
-        connectedAreaIds: terminalShells.map(shell => shell.id),
-        entrances,
-        ...wallProperties,
-        spawnRegion: Object.freeze({
-            left: roomBounds.left + SPAWN_INSET,
-            top: roomBounds.top + SPAWN_INSET,
-            right: roomBounds.right - SPAWN_INSET,
-            bottom: roomBounds.bottom - SPAWN_INSET
-        })
-    }), ...terminalShells.map((shell, index) => createExperimentalArea({
-        ...shell, walls: buildWalls(shell, [entrances[index]]),
-        connectedAreaIds: [roomId], entrances: [entrances[index]], ...wallProperties
-    }))];
+    const connections = terminalShells.map(shell => createConnection(roomShell, shell, EXPERIMENTAL_SECTOR_0_DEAD_END_WIDTH));
+    return buildExperimentalAreas([roomShell, ...terminalShells], connections);
 }
 
 export function createExperimentalRooms(worldWidth, worldHeight) {
@@ -503,25 +545,25 @@ export function createExperimentalDoors(areas) {
         seen.add(pairKey);
         const connected = byId.get(connectedId);
         if (!connected) continue;
-        const geometry = connectionGeometry(area, connected);
+        const entrance = area.entrances?.find(candidate => candidate.roomIds?.includes(connectedId));
+        const { orientation, boundaryCoordinate, openingCenter } = entrance ?? connectionGeometry(area, connected);
         const shortcut = area.shortcut || connected.shortcut || null;
         const isShortcutSource = Boolean(shortcut && [area.id, connected.id].includes(shortcut.sourceRoomId));
         const shortcutRole = shortcut
             ? (isShortcutSource ? shortcut.sourceEntrance.role : shortcut.destinationEntrance.role)
             : null;
-        const openingWidth = area.entrances?.find(entrance =>
-            entrance.orientation === geometry.orientation
-            && entrance.boundaryCoordinate === geometry.boundaryCoordinate)?.openingWidth
-            || connected.entrances?.find(entrance =>
-                entrance.orientation === geometry.orientation
-                && entrance.boundaryCoordinate === geometry.boundaryCoordinate)?.openingWidth
+        const matchesGeometry = candidate => candidate.orientation === orientation
+            && candidate.boundaryCoordinate === boundaryCoordinate;
+        const openingWidth = entrance?.openingWidth
+            || area.entrances?.find(matchesGeometry)?.openingWidth
+            || connected.entrances?.find(matchesGeometry)?.openingWidth
             || EXPERIMENTAL_ENTRANCE_WIDTH;
-        const openingMin = geometry.openingCenter - openingWidth / 2;
-        const openingMax = geometry.openingCenter + openingWidth / 2;
-        const horizontal = geometry.orientation === 'HORIZONTAL';
+        const openingMin = openingCenter - openingWidth / 2;
+        const openingMax = openingCenter + openingWidth / 2;
+        const horizontal = orientation === 'HORIZONTAL';
         const id = `experimental-entrance-${area.id}-${connected.id}`;
         doors.push(Object.freeze({
-            id, roomIds: Object.freeze([area.id, connected.id]), ...geometry,
+            id, roomIds: Object.freeze([area.id, connected.id]), orientation, boundaryCoordinate, openingCenter,
             shortcutId: shortcut?.id || null, shortcutRole,
             color: shortcut?.color || null, colorName: shortcut?.colorName || null,
             sourceMessage: isShortcutSource ? shortcut?.sourceMessage : null,
@@ -529,8 +571,8 @@ export function createExperimentalDoors(areas) {
             transitionTolerance: DOOR_TRANSITION_TOLERANCE, sharedWallIds: Object.freeze([]),
             blocker: Object.freeze({
                 id: `${id}-blocker`, isDoorBlocker: true, isTwoSided: true,
-                start: horizontal ? point(openingMin, geometry.boundaryCoordinate) : point(geometry.boundaryCoordinate, openingMin),
-                end: horizontal ? point(openingMax, geometry.boundaryCoordinate) : point(geometry.boundaryCoordinate, openingMax)
+                start: horizontal ? point(openingMin, boundaryCoordinate) : point(boundaryCoordinate, openingMin),
+                end: horizontal ? point(openingMax, boundaryCoordinate) : point(boundaryCoordinate, openingMax)
             }),
             allowedCategories: Object.freeze([EXPERIMENTAL_COLLISION_CATEGORY.HUMAN_PLAYER]), blockedCategories
         }));

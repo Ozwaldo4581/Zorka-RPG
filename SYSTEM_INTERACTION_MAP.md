@@ -22,6 +22,8 @@ On blur, visibility change, modal transition or death, use existing input/lock r
 
 The human can traverse a connected entrance in either direction; terminal dead ends have no onward destination. Area/collision-category rules determine what may cross. Update authoritative membership before derived indexes; do not add duplicate geometry in presentation.
 
+The prepared nine-sector layout goes through the same area initialization. Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain the current collision rules. The host bypasses presentation-only dialogue updates, so hallway traversal has no dependency on browser scenery assets. See [the topology cutover notes](ARCHITECTURE_OVERVIEW.md#open-world-topology-foundation).
+
 Encounter state (`Game`) → desired ordinary NPC count/level → ordinary NPC spawn/reconciliation → canonical players and indexes. Confirmed ordinary NPC death → canonical removal → reconcile target. Specters and Spraaks are special categories, excluded from ordinary population; preserve their own lifetime/behavior and reward rules.
 
 ## Combat → progression and feedback
@@ -51,7 +53,7 @@ Game coordinates `Player.getPersistentProgressionSnapshot()` plus encounter and 
 | Flow | Focused test references (under `test/`) |
 | --- | --- |
 | Startup/profile controls | `startup-runtime.test.js`, `rpg-save-toast-damage.test.js` |
-| Topology and ordinary population | `adventure-single-sector.test.js`, `spatial-hash.test.js` |
+| Topology and ordinary population | `adventure-single-sector.test.js`, `open-world-topology.test.js`, `spatial-hash.test.js` |
 | Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
 | Economy and persistence | `sector-0-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
