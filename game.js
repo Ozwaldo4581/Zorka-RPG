@@ -213,6 +213,7 @@ export const EXPERIMENTAL_HALLWAY_ACTIVITY_DEPTH = 1200;
 const EXPERIMENTAL_SPECTER_SPAWN_RADIUS = 70;
 const EXPERIMENTAL_SECTOR_MESSAGE_DURATION = 2.25;
 const EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION = 4.5;
+const EXPERIMENTAL_SHORTCUT_APPROACH_MARGIN = 80;
 const CONTROLLER_AIM_DEADZONE = 0.15;
 const RAY_DISTANCE_TIE_EPSILON = 0.001;
 export const COMBAT_MUSIC_HOLD_DURATION = 5;
@@ -360,7 +361,6 @@ export class Game {
         this.lastCombatMusicTier = null;
         this.nextArcadeNpcId = 2;
         this.experimentalNewGamePlusCycle = 0;
-        this.experimentalUnlockedShortcutIds = new Set();
         this.sector9BBGEncounter = null;
         this.victoryFadeTimer = 0;
         this.victoryFadeActive = false;
@@ -2344,7 +2344,6 @@ export class Game {
             ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)
             : null;
         if (!profile) return false;
-        this.experimentalUnlockedShortcutIds = new Set();
         this.experimentalNewGamePlusCycle = Math.max(0, profile.newGamePlusCycle || 0) + 1;
         const updatedProfile = this.experimentalProfiles.updateProfile(this.selectedExperimentalProfileSlot, {
             ...profile,
@@ -2379,6 +2378,7 @@ export class Game {
         this.experimentalCameraState = null;
         this.experimentalSectorMessage = null;
         this.experimentalObjectiveMessage = null;
+        this.experimentalShortcutPrompts = new WeakMap();
         this.experimentalDialogueState = {
             completedSequenceIds: new Set(),
             activeSequenceId: null,
@@ -2427,9 +2427,38 @@ export class Game {
         return this.experimentalEncounterStates?.get(roomId) || null;
     }
 
-    isExperimentalShortcutDoorLocked(door) {
-        // Both ends stay closed until shortcut access is owned by individual pilots.
-        return Boolean(door?.shortcutId);
+    isExperimentalShortcutDoorLocked(door, pilot) {
+        return Boolean(door.shortcutId && !pilot?.unlockedShortcutIds?.has(door.shortcutId));
+    }
+
+    getExperimentalLockedShortcutDoors(pilot = Game.prototype.getHumanPlayer.call(this)) {
+        return (this.experimentalDoors || []).filter(door =>
+            Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, pilot));
+    }
+
+    updateExperimentalShortcutInteraction(pilot) {
+        if (this.coopViewActive || pilot.isDead || pilot.isEliminated || pilot.isNPC) return;
+        const area = Game.prototype.getExperimentalRoom.call(this, pilot.roomId);
+        const door = area?.roomNumber > 0 && (this.experimentalDoors || []).find(door =>
+            door.roomIds.includes(area.id)
+            && Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, pilot)
+            && Game.prototype.isExperimentalDoorAdjacent.call(this, pilot, door, EXPERIMENTAL_SHORTCUT_APPROACH_MARGIN));
+        this.experimentalShortcutPrompts ??= new WeakMap();
+        if (door?.shortcutRole !== 'LOCKED_SOURCE') this.experimentalShortcutPrompts.delete(pilot);
+        if (!door) return;
+
+        let message;
+        if (door.shortcutRole === 'UNLOCKING_DESTINATION') {
+            pilot.unlockedShortcutIds.add(door.shortcutId);
+            Game.prototype.saveExperimentalProfile.call(this, pilot);
+            message = 'Shortcut to Sector 1 opened.';
+        } else {
+            if (this.experimentalShortcutPrompts.get(pilot) === door.shortcutId) return;
+            this.experimentalShortcutPrompts.set(pilot, door.shortcutId);
+            message = door.sourceMessage;
+        }
+        if (this.onCoopPresentationEvent) this.onCoopPresentationEvent({ type: 'shortcut', pilot: pilot.id, message });
+        else Game.prototype.showExperimentalObjectiveMessage.call(this, message);
     }
 
     getWorldRules() {
@@ -2495,6 +2524,7 @@ export class Game {
         if (entity instanceof Player && !entity.isNPC) {
             for (const door of this.experimentalDoors || []) {
                 if (!door.roomIds.includes(entity.roomId)
+                    || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, entity)
                     || !Game.prototype.isExperimentalDoorAdjacent.call(this, entity, door)) continue;
                 const adjacentId = door.roomIds.find(roomId => roomId !== entity.roomId);
                 candidates.push(...Game.prototype.getExperimentalAreaEntities.call(this, adjacentId, kind));
@@ -3099,8 +3129,7 @@ export class Game {
                 this.selectedExperimentalProfileSlot,
                 {
                     ...player.getPersistentProgressionSnapshot(),
-                    newGamePlusCycle: this.experimentalNewGamePlusCycle || 0,
-                    unlockedShortcutIds: [...(this.experimentalUnlockedShortcutIds || [])]
+                    newGamePlusCycle: this.experimentalNewGamePlusCycle || 0
                 }
             );
             return true;
@@ -3129,7 +3158,6 @@ export class Game {
         Game.prototype.setupExperimentalPopulations.call(this);
         const startingRoom = this.experimentalRooms.find(area => area.roomNumber === 1) || this.experimentalRooms[0];
         Game.prototype.showExperimentalSectorMessage.call(this, startingRoom?.roomNumber || 1);
-        Game.prototype.showExperimentalObjectiveMessage.call(this);
     }
 
     showExperimentalSectorMessage(roomNumber) {
@@ -3147,8 +3175,8 @@ export class Game {
         };
     }
 
-    showExperimentalObjectiveMessage() {
-        this.experimentalObjectiveMessage = null;
+    showExperimentalObjectiveMessage(text) {
+        this.experimentalObjectiveMessage = { lines: [text], remaining: EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION };
     }
 
     updateExperimentalMessages(dt) {
@@ -3225,7 +3253,8 @@ export class Game {
         const areaIds = new Set([area.id]);
         if (pilot.isDead || pilot.isEliminated) return areaIds;
         for (const door of this.experimentalDoors || []) {
-            if (!door.roomIds.includes(area.id) || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)) continue;
+            if (!door.roomIds.includes(area.id)
+                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, pilot)) continue;
             const neighborId = door.roomIds.find(id => id !== area.id);
             const neighbor = Game.prototype.getExperimentalRoom.call(this, neighborId);
             if (!neighbor) continue;
@@ -3315,7 +3344,6 @@ export class Game {
 
     startExperimentalMode(profile = null) {
         this.experimentalNewGamePlusCycle = Math.max(0, profile?.newGamePlusCycle || 0);
-        this.experimentalUnlockedShortcutIds = new Set(profile?.unlockedShortcutIds || []);
         if (!this.headless) {
             this.closePauseMenu();
             this.hideArcadeGameOver();
@@ -4301,7 +4329,7 @@ export class Game {
         if (worldRules.usesRooms) {
             this.players
                 .filter(player => !player.isDead && !player.isFixedPositionNPC
-                    && !player.isTranslationLocked() && !player.isIntangible())
+                    && !player.isTranslationLocked() && (!player.isNPC || !player.isIntangible()))
                 .forEach(player => {
                     const collided = this.resolveExperimentalSlide(player);
                     if (!collided || !player.isExperimentalFleeingNPC) return;
@@ -4424,8 +4452,11 @@ export class Game {
         });
 
         if (worldRules.usesRooms) {
-            this.players.filter(player => !player.isDead && !player.isNPC)
-                .forEach(player => this.resolveExperimentalPlayerRoomMembership(player));
+            for (const pilot of this.players) {
+                if (pilot.isDead || pilot.isEliminated || pilot.isNPC) continue;
+                Game.prototype.updateExperimentalShortcutInteraction.call(this, pilot);
+                this.resolveExperimentalPlayerRoomMembership(pilot);
+            }
         }
 
         this.reconcileArcadeNPCs();
@@ -4489,7 +4520,7 @@ export class Game {
         }
         for (const door of connectedDoors) {
             if (door.blockedCategories.includes(category)
-                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)) walls.push(door.blocker);
+                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, entity)) walls.push(door.blocker);
         }
         return walls;
     }
@@ -4522,6 +4553,20 @@ export class Game {
             seenWallIds.add(wall.id);
             walls.push(wall);
         };
+        if (category === EXPERIMENTAL_COLLISION_CATEGORY.HUMAN_PLAYER && entity.isIntangible()) {
+            // Phase Shifter still passes ordinary walls. Keep the entire closed
+            // shortcut boundary solid, including the hallway shoulders and sides.
+            for (const door of Game.prototype.getExperimentalLockedShortcutDoors.call(this, entity)) {
+                appendWall(door.blocker);
+            }
+            for (const area of this.experimentalRooms) {
+                if (!area.shortcut || entity.unlockedShortcutIds.has(area.shortcut.id)) continue;
+                for (const wall of this.experimentalWallSpatialIndexes.get(area.id)?.queryBounds(queryBounds) || []) {
+                    appendWall(wall);
+                }
+            }
+            return walls;
+        }
         for (const roomId of roomIds) {
             const index = this.experimentalWallSpatialIndexes.get(roomId);
             for (const wall of index?.queryBounds(queryBounds) || []) appendWall(wall);
@@ -4535,7 +4580,7 @@ export class Game {
         }
         for (const door of connectedDoors) {
             if (door.blockedCategories.includes(category)
-                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)) appendWall(door.blocker);
+                || Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, entity)) appendWall(door.blocker);
         }
         return walls;
     }
@@ -4557,7 +4602,7 @@ export class Game {
         const previousRoomId = player.roomId;
         const currentRoom = Game.prototype.getExperimentalRoom.call(this, previousRoomId);
         for (const door of (this.experimentalDoors || []).filter(candidate => candidate.roomIds.includes(previousRoomId))) {
-            if (Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)) continue;
+            if (Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, player)) continue;
             const along = door.orientation === 'HORIZONTAL' ? player.x : player.y;
             if (along < door.openingMin || along > door.openingMax) continue;
             const candidateId = door.roomIds.find(roomId => roomId !== previousRoomId);
@@ -4579,7 +4624,6 @@ export class Game {
         const nextRoom = Game.prototype.getExperimentalRoom.call(this, player.roomId);
         if (player.roomId !== previousRoomId && nextRoom?.roomNumber > 0) {
             Game.prototype.showExperimentalSectorMessage.call(this, nextRoom.roomNumber);
-            Game.prototype.showExperimentalObjectiveMessage.call(this);
         }
         if (player.roomId !== previousRoomId
             && currentRoom?.roomNumber > 0
@@ -5303,6 +5347,7 @@ export class Game {
         const other = human === first ? second : first;
         const isAdjacentEnvironment = other instanceof Asteroid || other instanceof SpaceDebris || other instanceof Satellite;
         return Boolean(human && isAdjacentEnvironment
+            && !Game.prototype.isExperimentalShortcutDoorLocked.call(this, door, human)
             && Game.prototype.isExperimentalDoorAdjacent.call(this, human, door, other?.radius || 0)
             && Game.prototype.isExperimentalDoorAdjacent.call(this, other, door, human.radius || 0));
     }
@@ -5949,6 +5994,8 @@ export class Game {
                     owner: this.players[0],
                     mouseFiringPlayer: this.getHudMouseFiringPlayer(),
                     rooms: this.experimentalRooms,
+                    lockedShortcutDoors: this.gameState === GAME_MODE.EXPERIMENTAL
+                        ? this.getExperimentalLockedShortcutDoors() : [],
                     hazards: this.hazards,
                     gameMode: this.gameState,
                     shop: this.gameState === GAME_MODE.EXPERIMENTAL ? ADVENTURE_SHOP : null,
@@ -6399,8 +6446,7 @@ export class Game {
             ctx.stroke();
             ctx.restore();
         }
-        for (const door of this.experimentalDoors || []) {
-            if (!Game.prototype.isExperimentalShortcutDoorLocked.call(this, door)) continue;
+        for (const door of Game.prototype.getExperimentalLockedShortcutDoors.call(this)) {
             const blocker = door.blocker;
             const dx = blocker.end.x - blocker.start.x;
             const dy = blocker.end.y - blocker.start.y;

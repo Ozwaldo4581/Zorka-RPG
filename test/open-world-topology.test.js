@@ -8,6 +8,7 @@ import { Projectile } from '../entities/projectile.js';
 import { Spraak } from '../entities/spraak.js';
 import { EXPERIMENTAL_ROOM_HEIGHT, EXPERIMENTAL_ROOM_WIDTH, Game } from '../game.js';
 import { HUD } from '../ui/hud.js';
+import { ExperimentalProfileStore, LEGACY_PROFILE_STORAGE_KEY } from '../persistence/experimental_profiles.js';
 import {
     createExperimentalOpenWorldAreas, EXPERIMENTAL_COLLISION_CATEGORY
 } from '../world/experimental_rooms.js';
@@ -118,12 +119,12 @@ test('interior cover, spawn exclusions and wall indexes are built from the resto
     assert.ok(pilot.y < topCover.start.y);
 });
 
-function setCrossing(entity, door, from, to) {
+function setCrossing(entity, door, from, to, distance = 120) {
     const horizontal = door.orientation === 'HORIZONTAL';
     const normal = horizontal ? 'top' : 'left';
     const direction = Math.sign(to.bounds[normal] - from.bounds[normal]);
-    const before = door.boundaryCoordinate - 120 * direction;
-    const after = door.boundaryCoordinate + 120 * direction;
+    const before = door.boundaryCoordinate - distance * direction;
+    const after = door.boundaryCoordinate + distance * direction;
     Object.assign(entity, {
         roomId: from.id,
         previousX: horizontal ? door.openingCenter : before,
@@ -158,7 +159,7 @@ test('a fresh pilot crosses every normal entrance both ways with sector encounte
     assert.equal(pilot.totalXP, 0);
 });
 
-test('normal entrances retain collision restrictions for ships, projectiles and hazards', () => {
+test('normal and opened shortcut entrances retain collision restrictions for ships, projectiles and hazards', () => {
     const game = makeGame();
     const npc = Object.assign(new Player(0, 0, 2), { isNPC: true });
     const projectile = new Projectile(0, 0, 0, 0);
@@ -168,11 +169,12 @@ test('normal entrances retain collision restrictions for ships, projectiles and 
         ...['isMissile', 'isLaser', 'isTentacle', 'isOrbital'].map(flag =>
             Object.assign(new Projectile(0, 0, 0, 0), { [flag]: true }))
     ];
-    for (const door of game.experimentalDoors.filter(door => !door.shortcutId)) {
+    for (const door of game.experimentalDoors) {
         assert.deepEqual(door.allowedCategories, [EXPERIMENTAL_COLLISION_CATEGORY.HUMAN_PLAYER]);
         const [first, second] = door.roomIds.map(id => game.getExperimentalRoom(id));
         for (const [from, to] of [[first, second], [second, first]]) {
             for (const entity of blocked) {
+                if (door.shortcutId && entity === npc) npc.unlockedShortcutIds.add(door.shortcutId);
                 setCrossing(entity, door, from, to);
                 assert.ok(game.getExperimentalCollisionWallCandidates(entity).includes(door.blocker), door.id);
             }
@@ -185,28 +187,140 @@ test('normal entrances retain collision restrictions for ships, projectiles and 
     }
 });
 
-test('recorded shortcut entrances stay closed on both sides until player-specific access is implemented', () => {
+test('each shortcut opens independently at its original far-side approach and supports bidirectional flight', () => {
     const game = makeGame();
     const pilot = new Player(0, 0, 1);
-    for (const door of game.experimentalDoors.filter(door => door.shortcutId)) {
-        const [first, second] = door.roomIds.map(id => game.getExperimentalRoom(id));
-        for (const [from, to] of [[first, second], [second, first]]) {
+    const sector1 = game.getExperimentalRoom(roomId(1));
+    game.players.push(pilot);
+    assert.equal(game.getExperimentalLockedShortcutDoors().length, 6);
+    for (const [number, color] of [[4, '#248cff'], [6, '#25d366'], [8, '#ff2bd6']]) {
+        const far = game.getExperimentalRoom(roomId(number));
+        const hallway = game.experimentalRooms.find(area => area.shortcut?.destinationRoomId === far.id);
+        const [source, destination] = ['LOCKED_SOURCE', 'UNLOCKING_DESTINATION'].map(role =>
+            game.experimentalDoors.find(door => door.shortcutId === hallway.shortcut.id && door.shortcutRole === role));
+        assert.equal(source.color, color);
+        assert.equal(destination.color, color);
+        const alreadyOwned = [...pilot.unlockedShortcutIds];
+
+        setCrossing(pilot, source, sector1, hallway, 800);
+        assert.ok(game.getExperimentalCollisionWalls(pilot).includes(source.blocker));
+        assert.equal(game.resolveExperimentalPlayerRoomMembership(pilot), sector1.id, source.id);
+        assert.equal(game.resolveExperimentalSlide(pilot), true, source.id);
+        game.updateExperimentalShortcutInteraction(pilot);
+        const prompt = game.experimentalObjectiveMessage;
+        assert.deepEqual(prompt.lines, ['Door opens from other side']);
+        game.updateExperimentalShortcutInteraction(pilot);
+        assert.equal(game.experimentalObjectiveMessage, prompt, 'the prompt fires once per approach');
+        assert.deepEqual([...pilot.unlockedShortcutIds], alreadyOwned);
+
+        setCrossing(pilot, destination, far, hallway);
+        const approach = pilot.radius + far.wallCollisionThickness / 2 + destination.transitionTolerance + 80;
+        const horizontal = destination.orientation === 'HORIZONTAL';
+        const axis = horizontal ? 'y' : 'x';
+        const fromSide = Math.sign(pilot[horizontal ? 'previousY' : 'previousX'] - destination.boundaryCoordinate);
+        pilot[axis] = destination.boundaryCoordinate + (approach + 1) * fromSide;
+        game.updateExperimentalShortcutInteraction(pilot);
+        assert.deepEqual([...pilot.unlockedShortcutIds], alreadyOwned);
+        pilot[axis] -= fromSide;
+        game.updateExperimentalShortcutInteraction(pilot);
+        assert.deepEqual([...pilot.unlockedShortcutIds], [...alreadyOwned, source.shortcutId]);
+        assert.deepEqual(game.experimentalObjectiveMessage.lines, ['Shortcut to Sector 1 opened.']);
+
+        for (const [door, from, to] of [[destination, far, hallway], [source, hallway, sector1],
+            [source, sector1, hallway], [destination, hallway, far]]) {
             setCrossing(pilot, door, from, to);
-            assert.equal(game.resolveExperimentalPlayerRoomMembership(pilot), from.id, door.id);
-            assert.equal(game.resolveExperimentalSlide(pilot), true, door.id);
+            game.indexExperimentalEntity('players', pilot);
+            assert.ok(!game.getExperimentalCollisionWalls(pilot).includes(door.blocker));
+            assert.equal(game.resolveExperimentalSlide(pilot), false, door.id);
+            assert.equal(game.resolveExperimentalPlayerRoomMembership(pilot), to.id, door.id);
+            assert.ok(!game.experimentalAreaIndexes.get(from.id).players.has(pilot));
+            assert.ok(game.experimentalAreaIndexes.get(to.id).players.has(pilot));
+            game.unindexExperimentalEntity('players', pilot);
         }
     }
+    assert.equal(game.getExperimentalLockedShortcutDoors().length, 0);
+});
 
+test('world and minimap use the receiving pilot’s colored entrance barriers', () => {
+    const game = makeGame();
     const sector1 = game.getExperimentalRoom(roomId(1));
-    const strokes = new Set();
+    const [blue, green, magenta] = game.experimentalRooms.filter(area => area.shortcut).map(area => area.shortcut);
+    const pilot = Object.assign(new Player(100, 2700), { roomId: sector1.id });
+    const guest = Object.assign(new Player(100, 2800, 2), { roomId: sector1.id });
+    pilot.unlockedShortcutIds.add(blue.id);
+    game.players = [pilot, guest];
+    const strokes = [];
     const ctx = {
         save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {},
-        stroke() { strokes.add(this.strokeStyle); }
+        fillRect() {}, strokeRect() {}, arc() {}, fill() {},
+        stroke() { strokes.push([this.strokeStyle, this.lineWidth]); }
     };
-    game.drawExperimentalWalls(ctx, { apply() {} }, { currentArea: sector1, wallViewport: sector1.bounds });
-    for (const door of game.experimentalDoors.filter(door => door.shortcutRole === 'LOCKED_SOURCE')) {
-        assert.ok(strokes.has(door.color), door.id);
+    for (const [owner, expected] of [[pilot, [green.color, magenta.color]], [guest, [blue.color, green.color, magenta.color]]]) {
+        game.players = [owner, owner === pilot ? guest : pilot];
+        strokes.length = 0;
+        game.drawExperimentalWalls(ctx, { apply() {} }, { currentArea: sector1, wallViewport: sector1.bounds });
+        assert.deepEqual([...new Set(strokes.filter(([, width]) => width === 10).map(([color]) => color))].sort(), expected.sort());
+        strokes.length = 0;
+        HUD.prototype.drawMinimap.call({}, ctx, game.players, [], {}, false, {
+            usesRooms: true, owner, rooms: game.experimentalRooms, lockedShortcutDoors: game.getExperimentalLockedShortcutDoors()
+        });
+        assert.deepEqual([...new Set(strokes.filter(([, width]) => width === 2).map(([color]) => color))].sort(), expected);
     }
+});
+
+test('Phase Shifter still passes ordinary walls but a locked shortcut remains solid at high speed', () => {
+    const game = makeGame();
+    const sector1 = game.getExperimentalRoom(roomId(1));
+    const hallway = game.experimentalRooms.find(area => area.shortcut?.destinationRoomId === roomId(4));
+    const blue = game.experimentalDoors.find(door => door.shortcutId === hallway.shortcut.id && door.shortcutRole === 'LOCKED_SOURCE');
+    const pilot = new Player(0, 0);
+    pilot.phaseShifterTimer = 5;
+    for (const y of [blue.openingCenter, (blue.openingMin + hallway.bounds.top) / 2]) {
+        setCrossing(pilot, blue, sector1, hallway, 1000);
+        pilot.previousY = pilot.y = y;
+        assert.equal(game.resolveExperimentalSlide(pilot), true);
+        assert.ok(pilot.x > blue.boundaryCoordinate);
+        assert.equal(game.resolveExperimentalPlayerRoomMembership(pilot), sector1.id);
+    }
+    setCrossing(pilot, blue, sector1, hallway, 1000);
+    pilot.previousY = pilot.y = hallway.bounds.top - 200;
+    assert.equal(game.resolveExperimentalSlide(pilot), false);
+    assert.equal(game.getExperimentalPilotAreaIds(pilot).has(hallway.id), false);
+});
+
+test('Adventure saves confirmed access per slot and restores it after personal respawn and reload', () => {
+    const blue = 'sector-1-to-4';
+    const green = 'sector-1-to-6';
+    const data = new Map([[LEGACY_PROFILE_STORAGE_KEY, JSON.stringify([
+        { name: 'Legacy', unlockedShortcutIds: [green, 'unknown', green, 4, null] },
+        { name: 'Fresh' }
+    ])]]);
+    const store = new ExperimentalProfileStore({ getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) });
+    const game = makeGame();
+    game.experimentalProfiles = store;
+    game.selectedExperimentalProfileSlot = 0;
+    game.startExperimentalMode(store.getProfile(0));
+    const pilot = game.getHumanPlayer();
+    assert.deepEqual([...pilot.unlockedShortcutIds], [green]);
+    const door = game.experimentalDoors.find(door => door.shortcutId === blue && door.shortcutRole === 'UNLOCKING_DESTINATION');
+    game.unindexExperimentalEntity('players', pilot);
+    Object.assign(pilot, { roomId: roomId(4), x: door.boundaryCoordinate - 75, y: door.openingCenter });
+    game.indexExperimentalEntity('players', pilot);
+    game.update(1 / 60);
+    assert.deepEqual(store.getProfile(0).unlockedShortcutIds, [green, blue]);
+    pilot.currentHP = 0;
+    game.confirmPlayerDeath(pilot);
+    for (let frame = 0; frame < 125; frame++) game.update(1 / 60);
+    assert.equal(pilot.isDead, false);
+    assert.equal(pilot.roomId, roomId(1));
+    assert.deepEqual([...pilot.unlockedShortcutIds], [green, blue]);
+
+    game.selectedExperimentalProfileSlot = 1;
+    game.startExperimentalMode(store.getProfile(1));
+    assert.deepEqual([...game.getHumanPlayer().unlockedShortcutIds], []);
+    game.selectedExperimentalProfileSlot = 0;
+    game.startExperimentalMode(store.getProfile(0));
+    assert.deepEqual([...game.getHumanPlayer().unlockedShortcutIds], [green, blue]);
 });
 
 test('the Adventure minimap projects walls from the shared open-world areas', () => {

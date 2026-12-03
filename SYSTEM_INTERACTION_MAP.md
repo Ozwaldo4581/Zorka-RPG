@@ -22,6 +22,8 @@ On blur, visibility change, modal transition or death, use existing input/lock r
 
 Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain their collision filtering. Regional asteroid and satellite populations use the existing RPG density and replacement rules. Spraak level comes from the asteroid sector. A confirmed ordinary NPC death removes its canonical entity and adds one deadline for that sector. Due deadlines are serviced independently of the active-area set. The host bypasses presentation-only dialogue updates.
 
+Pilot approaches the far entrance in Sector 4, 6 or 8 → authoritative Game grants the corresponding shortcut ID on that Player → per-pilot swept collision, area membership and snapshot relevance use the grant → the pilot's world view and minimap update. Solo saves the grant to the active profile. In co-op, the snapshot carries only the receiving pilot's shortcut list and any associated feedback is addressed to that pilot. Resuming a seat reuses its existing Player; a fresh seat starts with an empty list.
+
 ## Combat → progression and feedback
 
 Collision or valid attack → `Game.hitTarget()` / `resolvePlayerDamage()` → spawn protection/shield/HP outcome → confirmed death if eligible → clear invalid aim locks, resolve reward exactly once and remove or schedule respawn → reconcile canonical state and indexes → persistent progression snapshot as appropriate → VFX/HUD/audio.
@@ -48,6 +50,7 @@ Game coordinates `Player.getPersistentProgressionSnapshot()` plus legacy compati
 | --- | --- |
 | Startup/profile controls | `startup-runtime.test.js`, `rpg-save-toast-damage.test.js` |
 | Topology and ordinary population | `adventure-runtime.test.js`, `open-world-topology.test.js`, `regional-population.test.js`, `spatial-hash.test.js` |
+| Personal shortcut access, presentation and resume | `open-world-topology.test.js`, `coop.test.js` |
 | Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
 | Economy and persistence | `adventure-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |

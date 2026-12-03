@@ -2,7 +2,29 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
-The Slice 3 build uses protocol v5. Run the same revision on the host and both browsers. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+The Slice 4 build uses protocol v6. Run the same revision on the host and both browsers. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+
+## Shortcut playtest
+
+1. Start two fresh pilots in Sector 1. Approach the blue entrance halfway up its west wall. Both should see the blue barrier and the message “Door opens from other side.”
+2. Send one pilot through the normal route via Sectors 2 and 3. In Sector 4, approach the east-wall entrance until “Shortcut to Sector 1 opened.” appears. Return through the blue hallway.
+3. Line both pilots up at the blue entrance in Sector 1 and fly into it. The pilot with access sees an open entrance in the world and minimap and can enter. The other pilot should still see the blue barrier and stop at the entrance.
+4. Defeat the pilot with access, then rejoin with that pilot's browser within the existing 30-second resume window. Check that the blue entrance is still open for that pilot and locked for the other. A fresh pilot starts with all three locked.
+5. Repeat with green at the south wall of Sector 6 and magenta at the west wall of Sector 8. In solo Adventure, save and reopen the same profile, then open a separate profile to check slot isolation.
+
+## Slice 4 snapshot measurements
+
+An isolated loopback run sampled each case for 2.6 seconds with real WebSocket clients and cumulative acknowledgements. Pilots had different shortcut ownership. Idle cases held the simulation fixed and combat cases ran live physics, NPCs and pilot fire.
+
+| Pilots’ areas | Activity | Peak JSON frame | Snapshots/sec per pilot | p95 simulation step |
+| --- | --- | ---: | ---: | ---: |
+| Blue hallway / Sector 1 approach | Idle | 9.9 KiB | 30.4 | — |
+| 8 / 8 / 8 / 8 | Idle | 19.7 KiB | 30.4 | — |
+| 8 / 8 / 8 / 8 | Combat | 51.4 KiB | 30.0 | 6.3 ms |
+| 2 / 4 / 6 / 8 | Combat | 42.3 KiB | 30.0 | 11.4 ms |
+| 8 / 8 / 8 / 8, maximum asteroid density | Combat | 84.1 KiB | 29.9 | 14.0 ms |
+
+The shortcut field adds 25–72 JSON bytes per frame, depending on how many routes the receiving pilot owns. A second maximum-density sample reached 84.3 KiB and 26.9 snapshots/sec. All measured frames stayed under the 128 KiB limit, and sampled outbound queues were empty. Sustained combat and internet latency remain unmeasured for this slice.
 
 ## Slice 3 snapshot measurements
 

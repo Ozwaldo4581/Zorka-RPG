@@ -100,6 +100,7 @@ export function applyAdventureView(game, frame) {
         record.entityType === SPRAAK_ENTITY_TYPE ? Spraak.prototype : Player.prototype));
     const pilot = entities.get(frame.pilot);
     if (!pilot) return;
+    pilot.unlockedShortcutIds = new Set(frame.unlockedShortcutIds);
     game.players = [pilot, ...players.filter(player => player !== pilot)];
     game.projectiles = frame.projectiles.map(record => hydrate(record, Projectile.prototype));
     game.asteroids = frame.asteroids.map(record => hydrate(record, Asteroid.prototype));
@@ -138,6 +139,10 @@ export function applyAdventureView(game, frame) {
 
 export function playAdventureEvent(game, event, pilot) {
     const local = event.pilot === -pilot.pilot;
+    if (event.type === 'shortcut') {
+        if (local) game.showExperimentalObjectiveMessage(event.message);
+        return;
+    }
     if (event.type === 'death') {
         if (local) {
             game.audio.play('death');

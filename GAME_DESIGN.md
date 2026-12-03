@@ -26,7 +26,9 @@ Death has a meaningful cost, but Adventure is not a one-life Arcade run. The pla
 
 ### Exploration and regional difficulty
 
-Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. The three shortcuts remain closed while their player-specific unlocks are in development. Sector 1 provides the starter asteroid fields and level-one Spraaks. Sectors 2–8 increase ordinary ship population and level by sector. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby. Regional Spraaks also use sector level. The Sector 9 encounter remains deferred.
+Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. Pilots open the Blue, Green and Magenta shortcuts to Sector 1 by approaching the entrances in Sectors 4, 6 and 8 respectively. Each unlock lets that pilot use the shortcut in either direction and persists with their Adventure save or co-op pilot session.
+
+Sector 1 provides the starter asteroid fields and level-one Spraaks. Sectors 2–8 increase ordinary ship population and level by sector. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby. Regional Spraaks also use sector level. The Sector 9 encounter remains deferred.
 
 ## Current Adventure loop
 

@@ -646,8 +646,7 @@ export class HUD {
         }
         ctx.stroke();
 
-        // Experimental minimap geometry is projected directly from the current
-        // area's authoritative wall segments; the HUD owns no duplicate layout.
+        // Project the shared walls and the local pilot's closed entrances.
         if (usesRoom) {
             ctx.strokeStyle = '#00ffff';
             ctx.lineWidth = 1;
@@ -659,6 +658,16 @@ export class HUD {
                 ctx.lineTo(end.x, end.y);
             });
             ctx.stroke();
+            ctx.lineWidth = 2;
+            for (const door of minimapContext.lockedShortcutDoors || []) {
+                const start = positionOnMap(door.blocker.start);
+                const end = positionOnMap(door.blocker.end);
+                ctx.strokeStyle = door.color;
+                ctx.beginPath();
+                ctx.moveTo(start.x, start.y);
+                ctx.lineTo(end.x, end.y);
+                ctx.stroke();
+            }
         }
 
         // Asteroids

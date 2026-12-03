@@ -88,6 +88,12 @@ export const EXPERIMENTAL_SHORTCUT_ID = Object.freeze({
     SECTOR_1_TO_8: 'sector-1-to-8'
 });
 
+const shortcutIds = new Set(Object.values(EXPERIMENTAL_SHORTCUT_ID));
+
+export function normalizeExperimentalShortcutIds(ids) {
+    return Array.isArray(ids) ? [...new Set(ids.filter(id => shortcutIds.has(id)))] : [];
+}
+
 const SHORTCUT_ROUTE = Object.freeze([
     Object.freeze({ id: EXPERIMENTAL_SHORTCUT_ID.SECTOR_1_TO_4, destinationRoomNumber: 4, direction: 'LEFT', sourceWall: 'left', destinationWall: 'right', color: '#248cff', colorName: 'blue' }),
     Object.freeze({ id: EXPERIMENTAL_SHORTCUT_ID.SECTOR_1_TO_6, destinationRoomNumber: 6, direction: 'UP', sourceWall: 'top', destinationWall: 'bottom', color: '#25d366', colorName: 'green' }),

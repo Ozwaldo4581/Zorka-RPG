@@ -71,6 +71,7 @@ export function createCoopSimulation({ now } = {}) {
             const areaIds = game.getExperimentalPilotAreaIds(pilot);
             return {
                 pilot: entityId(pilot),
+                unlockedShortcutIds: [...(pilot?.unlockedShortcutIds || [])],
                 shopAvailable: game.canUseAdventureShop(pilot),
                 ...describeAdventureView(game, areaIds, entityId),
                 events: events.filter(event => areaIds.has(event.roomId)

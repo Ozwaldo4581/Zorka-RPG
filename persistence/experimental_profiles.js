@@ -1,3 +1,5 @@
+import { normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
+
 export const EXPERIMENTAL_PROFILE_STORAGE_KEY = 'zorka.experimentalProfiles.v2';
 export const LEGACY_PROFILE_STORAGE_KEY = 'zorka.experimentalProfiles.v1';
 export const EXPERIMENTAL_PROFILE_SCHEMA_VERSION = 2;
@@ -31,7 +33,7 @@ export function normalizeExperimentalProfile(profile, slot) {
         speedUpgradeCount: integer(profile.speedUpgradeCount),
         shieldRechargeUpgradeCount: integer(profile.shieldRechargeUpgradeCount),
         newGamePlusCycle: integer(profile.newGamePlusCycle),
-        unlockedShortcutIds: Array.isArray(profile.unlockedShortcutIds) ? [...profile.unlockedShortcutIds] : [],
+        unlockedShortcutIds: normalizeExperimentalShortcutIds(profile.unlockedShortcutIds),
         updatedAt: profile.updatedAt || new Date().toISOString()
     };
 }
