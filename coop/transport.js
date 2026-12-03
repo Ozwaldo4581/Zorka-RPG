@@ -1,12 +1,14 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { INPUT_TIMEOUT_MS, RECONNECT_MS, VERSION, validInput } from './protocol.js';
+import { INPUT_TIMEOUT_MS, RECONNECT_MS, SNAPSHOT_INTERVAL_MS, VERSION, validInput } from './protocol.js';
 
 const MAX_CONNECTIONS = 24;
 const MAX_BACKLOG = 128 * 1024;
 const STEP_MS = 1000 / 60;
 const MAX_STEPS = 6;
+const MAX_IN_FLIGHT = 4;
+const MAX_IN_FLIGHT_BYTES = 256 * 1024;
 
 function matches(provided, expected) {
     if (typeof provided !== 'string' || provided.length !== expected.length) return false;
@@ -27,6 +29,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
     let tick = 0;
     let previousTime = performance.now();
     let accumulator = 0;
+    let nextSnapshotAt = previousTime;
 
     const server = new WebSocketServer({
         host, port, maxPayload: 2048, perMessageDeflate: false,
@@ -35,6 +38,19 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
 
     function send(socket, message) {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    }
+
+    function sendSnapshot(pilot, header) {
+        const frame = JSON.stringify({ ...header, tick, world: simulation.snapshot(pilot.id) });
+        const bytes = Buffer.byteLength(frame);
+        if (bytes > MAX_BACKLOG) {
+            reject(pilot.socket, 'snapshot-too-large');
+            return;
+        }
+        if (pilot.inFlightBytes + bytes > MAX_IN_FLIGHT_BYTES) return;
+        pilot.inFlight.set(tick, bytes);
+        pilot.inFlightBytes += bytes;
+        pilot.socket.send(frame);
     }
 
     function disconnect(pilot, socket) {
@@ -89,8 +105,15 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             if (pilot) {
                 if (pilot.socket !== socket) return reject(socket, 'invalid-message');
                 if (message.type === 'ack') {
-                    if (!Number.isSafeInteger(message.tick) || message.tick !== pilot.pendingTick) return reject(socket, 'invalid-message');
-                    pilot.pendingTick = null;
+                    if (!Number.isSafeInteger(message.tick) || message.tick < 0) return reject(socket, 'invalid-message');
+                    if (message.tick <= pilot.acknowledgedTick) return;
+                    if (!pilot.inFlight.has(message.tick)) return reject(socket, 'invalid-message');
+                    for (const [sentTick, bytes] of pilot.inFlight) {
+                        if (sentTick > message.tick) break;
+                        pilot.inFlight.delete(sentTick);
+                        pilot.inFlightBytes -= bytes;
+                    }
+                    pilot.acknowledgedTick = message.tick;
                     return;
                 }
                 if (message.type !== 'input' || !validInput(message)) return reject(socket, 'invalid-message');
@@ -131,17 +154,17 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             if (![...pilots.values()].some(candidate => candidate.socket?.readyState === WebSocket.OPEN)) {
                 accumulator = 0;
                 previousTime = performance.now();
+                nextSnapshotAt = previousTime;
             }
             pilot.socket = socket;
             pilot.input = null;
             pilot.lastInputSeq = -1;
             pilot.actions = [];
-            pilot.pendingTick = tick;
+            pilot.inFlight = new Map();
+            pilot.inFlightBytes = 0;
+            pilot.acknowledgedTick = -1;
             oldSocket?.close(1008, 'Connection replaced');
-            send(socket, {
-                type: 'admitted', version: VERSION, id: pilot.id, resume: pilot.credential,
-                tick, world: simulation.snapshot(pilot.id)
-            });
+            sendSnapshot(pilot, { type: 'admitted', version: VERSION, id: pilot.id, resume: pilot.credential });
         });
     });
 
@@ -171,16 +194,14 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             tick++;
             steps++;
         }
-        if (!steps) return;
+        if (!steps || now < nextSnapshotAt) return;
+        // Keep the send cadence across timer jitter. After a stall, send only
+        // the latest state and advance past all missed send deadlines.
+        nextSnapshotAt += (1 + Math.floor((now - nextSnapshotAt) / SNAPSHOT_INTERVAL_MS)) * SNAPSHOT_INTERVAL_MS;
         for (const pilot of connected) {
-            if (pilot.pendingTick !== null || pilot.socket.bufferedAmount) continue;
-            const frame = JSON.stringify({ type: 'snapshot', tick, world: simulation.snapshot(pilot.id) });
-            if (Buffer.byteLength(frame) > MAX_BACKLOG) {
-                reject(pilot.socket, 'snapshot-too-large');
-                continue;
-            }
-            pilot.pendingTick = tick;
-            pilot.socket.send(frame);
+            if (pilot.inFlight.size >= MAX_IN_FLIGHT || pilot.socket.bufferedAmount
+                || pilot.inFlightBytes >= MAX_IN_FLIGHT_BYTES) continue;
+            sendSnapshot(pilot, { type: 'snapshot' });
         }
     }, STEP_MS);
 

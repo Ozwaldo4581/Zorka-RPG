@@ -6294,7 +6294,9 @@ export class Game {
         const drawPrimaryAmmo = this.hud.drawPrimaryAmmo.bind(this.hud);
         visible(source('players', this.players)).forEach(p => {
             if (!p.isDead && !p.isEliminated) {
-                p.draw(ctx, this.assets, camera, p.isNPC || p.isEventHorizon ? undefined : drawPrimaryAmmo);
+                const pose = this.coopShipPose?.(p);
+                const ship = pose && pose !== p ? Object.assign(Object.create(p), pose) : p;
+                ship.draw(ctx, this.assets, camera, p.isNPC || p.isEventHorizon ? undefined : drawPrimaryAmmo);
             }
         });
         visible(source('vfx', this.vfx)).forEach(v => v.draw(ctx, this.assets, camera));
@@ -6578,7 +6580,8 @@ export class Game {
     drawAimLockOutline(ctx, player, camera) {
         if (!player?.aimLockActive) return;
         ctx.save();
-        camera.apply(ctx, player.lockedAimTarget.x, player.lockedAimTarget.y);
+        const target = this.coopShipPose?.(player.lockedAimTarget) || player.lockedAimTarget;
+        camera.apply(ctx, target.x, target.y);
         const radius = Math.max(32, player.lockedAimTarget.radius + 12);
         ctx.strokeStyle = player.color;
         ctx.lineWidth = 4 / camera.zoom;
