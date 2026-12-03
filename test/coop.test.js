@@ -5,6 +5,7 @@ import { WebSocket } from 'ws';
 import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
 import { createCoopSimulation } from '../coop/simulation.js';
 import { applyAdventureView, startAdventureView } from '../coop/presentation.js';
+import { createCoopShipMotion } from '../coop/ship-motion.js';
 import { createCoopTransport } from '../coop/transport.js';
 import { VERSION } from '../coop/protocol.js';
 
@@ -115,22 +116,26 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', asyn
     assert.equal(resumed.result.world.pilot, host.result.world.pilot);
     assert.equal(resumed.result.world.players.filter(player => player.pilot).length, 4);
     await hostClosed;
-    let slowSnapshots = 0;
+    const slow = [];
     resumed.socket.on('message', packet => {
-        if (JSON.parse(packet).type === 'snapshot') slowSnapshots++;
+        const message = JSON.parse(packet);
+        if (message.type === 'snapshot') slow.push(message.tick);
     });
-    const fast = candidates.find(({ result }) => result.type === 'admitted');
-    let latestTick = fast.result.tick;
-    for (let i = 0; i < 3; i++) {
-        const next = once(fast.socket, 'message');
-        fast.socket.send(JSON.stringify({ type: 'ack', tick: latestTick }));
-        latestTick = JSON.parse((await next)[0]).tick;
-    }
-    assert.equal(slowSnapshots, 0);
-    assert.ok(latestTick > resumed.result.tick);
+    const fast = await join({ resume: candidates.find(({ result }) => result.type === 'admitted').result.resume });
+    await new Promise(resolve => setTimeout(resolve, 225));
+    assert.equal(slow.length, 3, 'admission counts toward the four-frame window');
+
+    // Acknowledge the newest received frame. The skipped world states should
+    // never be sent once the receiver opens its window.
     const recovered = once(resumed.socket, 'message');
-    resumed.socket.send(JSON.stringify({ type: 'ack', tick: resumed.result.tick }));
-    assert.ok(JSON.parse((await recovered)[0]).tick >= latestTick);
+    resumed.socket.send(JSON.stringify({ type: 'ack', tick: slow.at(-1) }));
+    const latest = JSON.parse((await recovered)[0]);
+    assert.equal(latest.type, 'snapshot');
+    assert.ok(latest.tick > slow[2] + 2);
+
+    const fastRecovered = once(fast.socket, 'message');
+    fast.socket.send(JSON.stringify({ type: 'ack', tick: fast.result.tick }));
+    assert.ok(JSON.parse((await fastRecovered)[0]).tick >= latest.tick);
     const ended = once(resumed.socket, 'close');
     await session.close();
     assert.equal((await ended)[0], 1001);
@@ -237,4 +242,59 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     assert.equal(frame.events.at(-1).name, 'laser_fire');
     assert.equal(simulation.snapshot(2).events.at(-1).sequence, frame.events.at(-1).sequence);
     assert.equal(view.isInGameplayState(), false);
+});
+
+test('co-op draw poses smooth remote motion and preview local aim without changing snapshots', () => {
+    const motion = createCoopShipMotion();
+    const local = { id: 1, x: 0, y: 0, rotation: 0, roomId: 'sector1' };
+    const peer = { id: 2, x: 0, y: 0, rotation: Math.PI - 0.1, roomId: 'sector1' };
+    const nextPeer = { ...peer, x: 24, rotation: -Math.PI + 0.1 };
+    motion.update([local, peer], [local, nextPeer], local, 40, 100);
+    const halfway = motion.pose(nextPeer, 120);
+    assert.equal(halfway.x, 12);
+    assert.ok(Math.abs(halfway.rotation - Math.PI) < 1e-10);
+    assert.equal(nextPeer.x, 24);
+    assert.equal(motion.pose(nextPeer, 141), nextPeer);
+
+    const transferred = { ...nextPeer, roomId: 'sector0', x: 25 };
+    motion.update([nextPeer], [transferred], local, 33, 142);
+    assert.equal(motion.pose(transferred, 145), transferred);
+
+    const afterStall = { ...nextPeer, x: 42 };
+    motion.update([nextPeer], [afterStall], local, 150, 300);
+    assert.equal(motion.pose(afterStall, 310), afterStall);
+
+    motion.previewAim(local, 0, 100);
+    assert.equal(motion.pose(local, 101).rotation, Math.PI / 2);
+    assert.equal(local.rotation, 0);
+    assert.equal(motion.pose(local, 301), local);
+    motion.clearAim();
+    assert.equal(motion.pose(local, 101), local);
+});
+
+test('large co-op snapshots stop at the byte cap and resume with fresh state', async t => {
+    const origin = 'http://localhost:5173';
+    let step = 0;
+    const world = 'x'.repeat(110 * 1024);
+    const room = createCoopTransport({
+        port: 0, origins: new Set([origin]), simulation: {
+            admit() {}, expire() {}, step() { step++; },
+            snapshot() { return { step, world }; }
+        }
+    });
+    t.after(() => room.close());
+    await once(room.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${room.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const received = [];
+    socket.on('message', packet => received.push(JSON.parse(packet)));
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: room.roomCode, claim: room.hostClaim }));
+    await once(socket, 'message');
+    await once(socket, 'message');
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.equal(received.length, 2, 'three 110 KiB frames would exceed 256 KiB');
+    const latestStep = step;
+    const next = once(socket, 'message');
+    socket.send(JSON.stringify({ type: 'ack', tick: received[1].tick }));
+    assert.ok(JSON.parse((await next)[0]).world.step > latestStep);
 });

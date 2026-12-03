@@ -1,3 +1,4 @@
+import { createCoopShipMotion } from './ship-motion.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT } from '../world_config.js';
 import { startAdventureView, applyAdventureView, playAdventureEvent } from './presentation.js';
 import { DEFAULT_GAMEPLAY_ZOOM } from '../camera.js';
@@ -25,6 +26,8 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     const credentials = new Map();
     let socket;
     let frame;
+    let shipMotion;
+    let lastSnapshotAt;
     let tick = -1;
     let lastEvent = 0;
     let sequence = 0;
@@ -82,8 +85,11 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     }
 
     function showJoin(message = '') {
+        socket = null;
         if (game.coopViewActive) {
             game.coopViewActive = false;
+            game.coopShipPose = undefined;
+            shipMotion = undefined;
             game.coopShopVisible = false;
             game.returnToMenu();
             canvas.removeAttribute('tabindex');
@@ -183,6 +189,9 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 canvas.tabIndex = 0;
                 canvas.setAttribute('aria-label', 'Co-op flight');
                 startAdventureView(game);
+                shipMotion = createCoopShipMotion();
+                game.coopShipPose = shipMotion.pose;
+                lastSnapshotAt = -Infinity;
                 lastEvent = message.world.events.at(-1)?.sequence || 0;
                 shopKey = null;
                 canvas.focus();
@@ -197,7 +206,12 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
             if (message.world && message.tick > tick) {
                 frame = message.world;
                 tick = message.tick;
+                const previousShips = game.players;
                 const pilot = applyAdventureView(game, frame);
+                const now = performance.now();
+                shipMotion.update(previousShips, game.players, pilot, now - lastSnapshotAt, now);
+                if (pilot?.isDead) shipMotion.clearAim();
+                lastSnapshotAt = now;
                 if (pilot) {
                     drawShop(pilot);
                     for (const event of frame.events) {
@@ -245,6 +259,10 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         const x = point.x - DESIGN_WIDTH / 2;
         const y = point.y - DESIGN_HEIGHT / 2;
         aim = Math.atan2(y, x);
+        if (event.pointerType === 'mouse' && game.p1ControlMode === 'KEYBOARD'
+            && document.activeElement === canvas && document.hasFocus()) {
+            shipMotion.previewAim(game.players[0], aim);
+        }
         distance = Math.hypot(x, y) / DEFAULT_GAMEPLAY_ZOOM;
     });
     canvas.addEventListener('mousedown', event => {
@@ -287,6 +305,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     });
     function clear() {
         if (!frame) return;
+        shipMotion?.clearAim();
         keys.clear();
         fire = false;
         actions.length = 0;
