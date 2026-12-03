@@ -1679,7 +1679,7 @@ export class Player {
             });
 
             // Priority 2: Hazards (if no players in range)
-            if (!this.npcTarget && !this.isExperimentalFleeingNPC) {
+            if (!this.npcTarget && !this.isExperimentalFleeingNPC && !this.isSector9BBGEncounterNPC) {
                 hazards.forEach(h => {
                     if (h.isDestroyed) return;
                     if (worldRules?.usesRooms && h.roomId !== this.roomId) return;

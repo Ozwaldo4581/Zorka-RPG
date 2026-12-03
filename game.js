@@ -2220,6 +2220,7 @@ export class Game {
             npc.fixedAnchorX = position.x;
             npc.fixedAnchorY = position.y;
             npc.aggressionLevel = SECTOR_9_BBG_ENCOUNTER.npcAggressionLevel;
+            npc.npcAlwaysAggressive = SECTOR_9_BBG_ENCOUNTER.npcAlwaysAggressive;
             npc.rollAccuracy();
             this.configurePlayerShields(npc);
             npc.initializeNPCLevel(SECTOR_9_BBG_ENCOUNTER.baseNpcLevel, Math.random, SECTOR_9_BBG_ENCOUNTER.capsuleBudget);
@@ -4278,7 +4279,7 @@ export class Game {
                     const localAsteroids = npcCandidates?.asteroids || this.asteroids;
                     const localHazards = npcCandidates?.hazards || this.hazards;
                     const usesNPCCombatPatterns = Game.prototype.isLivingOrdinaryExperimentalRoomEnemy.call(this, player);
-                    const usesTacticalLock = usesNPCCombatPatterns;
+                    const usesTacticalLock = usesNPCCombatPatterns || player.isSector9BBGEncounterNPC;
                     player.update(dt, {
                         camera: this.camera,
                         others: localPlayers,

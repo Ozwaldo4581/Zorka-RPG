@@ -26,18 +26,21 @@ const BBG_ONLY_POPULATION = Object.freeze({
     ordinaryNPCsAllowed: false, specialEncounterNPCsAllowed: true
 });
 
+const BBG_ROOM_NUMBER = 9;
+const BBG_NPC_LEVEL = 40;
 
 export const SECTOR_9_BBG_ENCOUNTER = Object.freeze({
     id: 'sector-9-bbg',
-    roomNumber: 9,
+    roomNumber: BBG_ROOM_NUMBER,
     imageAssetKey: 'bbgScenery',
     imagePath: 'assets/BSG5.png',
     nativeWidth: 1024,
     nativeHeight: 1536,
     scale: 2,
-    baseNpcLevel: 20,
-    capsuleBudget: 29, // Original Adventure budget: NPC level 20 plus sector 9.
+    baseNpcLevel: BBG_NPC_LEVEL,
+    capsuleBudget: BBG_NPC_LEVEL + BBG_ROOM_NUMBER,
     npcAggressionLevel: 1,
+    npcAlwaysAggressive: true,
     anchors: Object.freeze([
         Object.freeze({ id: 'bbg-node-top', sourceX: 514, sourceY: 193, label: 'Top' }),
         Object.freeze({ id: 'bbg-node-left-upper', sourceX: 210, sourceY: 622, label: 'Left Upper' }),

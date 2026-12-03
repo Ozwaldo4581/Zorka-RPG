@@ -10,6 +10,29 @@ With two pilots, hold right mouse on different eligible targets. Move each point
 
 The host owns lock acquisition, facing and firing. The local mouse preview resumes with fresh pointer movement when unlocked. The co-op touch controls support movement and firing. Touch hold-to-lock is available in solo Adventure.
 
+## Enemy behavior and faction playtest
+
+1. In Sector 1, watch Spraaks near large asteroids. Look for defensive Spraaks steering toward cover and naturally aggressive ones starting a Beam Hook attack. Damage a defensive Spraak, then break contact and return to check that it stays aggressive. Both pilots should see the same pursuit and evasion.
+2. In Sectors 2–8, watch ordinary ships approach, orbit, strafe, and break away before re-engaging. Compare the same NPC's orientation and shots across clients. Converge from separate sectors to exercise lock cleanup and relevant-area updates.
+3. Find a matching-color ordinary NPC or set up a controlled host fixture. Check that a matching pilot cannot lock onto or damage it and takes no damage from its shots. The NPC can still fight a differently colored pilot and damage that pilot. A distinct-color check requires a controlled fixture because standard co-op admission uses the existing default color.
+4. Resume a disconnected seat within 30 seconds. Check that surviving NPCs and Spraaks keep their state. Use the Sector 9 steps below to exercise the fixed defenders and encounter restoration.
+
+Local Chromium verification used the development build, a production preview, and the stock co-op host. Solo checks covered cover-seeking, physical asteroid contact, shield and hull provocation, faction eligibility, and tactical aim. Two production browsers exercised play through a controlled private host, including pair-specific faction damage and locks, all four ordinary attack patterns, temporary lock facing and expiry, shared Spraak movement and retaliation through reconnect, and the BBG roster, firing, defeat and restoration. Fixtures positioned ships in the target sectors and advanced the BBG deadline on a controlled host clock. The full Node suite passed 329 tests, and the production build passed.
+
+### Enemy behavior performance check
+
+The development baseline was `f1c75d6`, which includes the nine-sector integration and the Player-owned lock-facing correction. The paired loopback runs used the same seeded layouts and four WebSocket pilots on one shared machine, with about 6.5 seconds of live combat per sector. Each fixed-step run recorded 180 measured steps after warm-up. Sector 8 began with 172 asteroids, 15 ordinary ships and 57 Spraaks.
+
+| Scenario | Fixed-step p95 (ms) | Live host step p95 (ms) | Peak wire frame (KiB) | Snapshots/sec per pilot |
+| --- | ---: | ---: | ---: | ---: |
+| Sector 1 Spraaks | 2.03 → 2.24 | 2.01 → 3.05 | 18.65 → 19.13 | 30.00 → 29.84 |
+| Sector 3 ordinary combat | 1.97 → 1.84 | 2.25 → 3.63 | 26.51 → 26.56 | 30.15 → 30.00 |
+| Sector 8 maximum density | 8.41 → 9.88 | 7.92 → 9.80 | 40.37 → 40.34 | 29.68 → 28.77 |
+
+Dense fixed-step median rose from 5.81 to 6.91 ms. An intermediate build before the defensive Spraak contact pass measured 6.07 ms. A separate sample timed the contact pass at 0.09 ms median and 0.29 ms p95 per dense step. The final dense test exercised all four attack patterns, two concurrent tactical locks and 43 defensive Spraaks. All sampled frames fit within the 128 KiB frame limit. Transport rejections totaled zero. These short local samples describe the tested workload. Sustained pacing on independent computers and internet connections still needs measurement.
+
+In two separate 11-second maximum-density Sector 8 simulations, defensive Spraak crossings through large asteroid centers fell from three in total before the contact correction to zero after it. Overlapping rock clearances still squeezed one Spraak in place for about three seconds, with individual overlap episodes lasting at most five frames in those trials.
+
 ## Slice 6 milestone verification
 
 The [acceptance checklist](OPEN_WORLD_ACCEPTANCE.md) records the release evidence. Production Chromium tested the full world route in both directions in solo and co-op, with seeded doorway approaches followed by live flight through every hallway. The host and test clients used loopback. The transport probes queued ordered game messages and ACKs in both directions with one-way delays of 10 ± 3 ms, 45 ± 12 ms and 110 ± 30 ms. Those represent nominal round trips of 20, 90 and 220 ms. The simulation left TCP and WebSocket heartbeats on loopback and injected delay and jitter into gameplay messages.
@@ -55,7 +78,7 @@ On the shared two-CPU verification environment, the host-plus-probe process aver
 
 ## Sector 9 BBG playtest
 
-1. Fly south from Sector 8 into Sector 9. Look for the original artwork and seven stationary defender ships around it.
+1. Fly south from Sector 8 into Sector 9. Look for the original artwork and seven stationary level-40 defenders. Check that they engage pilots of any color, hold their anchors, and can briefly lock on between normal weapon cooldowns and reloads.
 2. Destroy one defender. Have the other pilot enter the sector and check that they find the six survivors with their current shields and hull. Leave and return to check that the same damage and defeats persist.
 3. Destroy the last defender. Check the local “BBG defeated” message, then keep flying or have the other pilot shop in Sector 1. After five minutes, look for the full seven-ship formation at its original anchors.
 4. For a host continuity check, close every browser connection after the last defender falls and leave the host process running. Rejoin after five minutes and return to Sector 9. Co-op seats expire after 30 seconds, so a later admission starts with fresh pilot progression in the same host world.
@@ -170,7 +193,7 @@ The terminal displays the local address, a freshly generated room code and a sep
 
 ## Production ZIP
 
-Use the tunnel hostname in the browser build and package the files inside `dist`.
+Use the same Git revision for the host and browser build. Run `npm ci` on the host and build machines, then start `npm run host:coop` with the exact itch.io embed origin in the host allowlist. Use the authorized tunnel hostname in the browser build and package the files inside `dist`.
 
 ```powershell
 $env:VITE_COOP_ENDPOINT = 'wss://coop.example.com'

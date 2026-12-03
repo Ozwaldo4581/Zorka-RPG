@@ -7,6 +7,7 @@ import { applyAdventureView, playAdventureEvent, startAdventureView } from '../c
 import { RECONNECT_MS, VERSION } from '../coop/protocol.js';
 import { createCoopSimulation } from '../coop/simulation.js';
 import { createCoopTransport } from '../coop/transport.js';
+import { Satellite } from '../entities/hazards.js';
 import { Player } from '../entities/player.js';
 import { Projectile } from '../entities/projectile.js';
 import { BBG_RESPAWN_MS, Game, getNPCCapsuleRewardCount, ORDINARY_NPC_RESPAWN_MS } from '../game.js';
@@ -53,9 +54,12 @@ test('Sector 9 matches the original BBG positions, fixed combat behavior and bud
     assert.equal(appliedBudgets.get(standard), 17);
     for (const [index, ship] of defenders(game).entries()) {
         assert.equal(ship.sector9BBGAnchorId, SECTOR_9_BBG_ENCOUNTER.anchors[index].id);
-        assert.equal(appliedBudgets.get(ship), 29);
-        assert.equal(ship.level, 20);
+        assert.equal(appliedBudgets.get(ship), 49);
+        assert.equal(ship.level, 40);
+        assert.equal(ship.pendingLevelUps, 0);
+        assert.equal(ship.currentHP, ship.maxHP);
         assert.equal(ship.aggressionLevel, 1);
+        assert.equal(ship.npcAlwaysAggressive, true);
         assert.ok(ship.isNPC && ship.isFixedPositionNPC && ship.noRespawn);
         assert.ok(room.walls.every(wall => !circleThickSegmentContact(ship, wall, room.wallCollisionThickness)));
     }
@@ -74,6 +78,49 @@ test('Sector 9 matches the original BBG positions, fixed combat behavior and bud
     assert.equal(top.npcTarget, pilot);
     assert.ok(game.projectiles.some(projectile => projectile.owner === top && projectile.roomId === sector9));
     assert.deepEqual(defenders(game).map(ship => [ship.x, ship.y]), anchors);
+});
+
+test('fixed BBG defenders use temporary locks and engage human pilots of any color', t => {
+    const random = t.mock.method(Math, 'random', () => 0.75);
+    const game = new Game(null, { headless: true });
+    game.startExperimentalMode();
+    const pilot = game.getHumanPlayer();
+    const [top] = defenders(game);
+    pilot.color = top.color;
+    top.spawnImmunityTimer = 0;
+    pilot.spawnImmunityTimer = 0;
+    place(game, pilot, sector9, 18454, 10250);
+
+    const pilotHit = game.resolvePlayerDamage(pilot, 1, top);
+    const defenderHit = game.resolvePlayerDamage(top, 1, pilot);
+    assert.equal(pilotHit.hpLost + pilotHit.shieldsConsumed, 1);
+    assert.equal(defenderHit.hpLost + defenderHit.shieldsConsumed, 1);
+    assert.equal(game.isValidAimLockTarget(pilot, top), true);
+
+    pilot.spawnImmunityTimer = 100;
+    random.mock.mockImplementation(() => 0);
+    for (let frame = 0; frame < 360 && !top.lockedAimTarget; frame++) {
+        top.npcBehaviorTimer = 0;
+        game.update(dt);
+        assert.equal(top.npcBehaviorState, 'NORMAL');
+    }
+    assert.equal(top.lockedAimTarget, pilot);
+    assert.ok(Math.abs(top.rotation - (Math.atan2(pilot.y - top.y, pilot.x - top.x) + Math.PI / 2)) < 1e-6);
+    assert.deepEqual([top.x, top.y, top.vx, top.vy], [...anchors[0], 0, 0]);
+
+    random.mock.mockImplementation(() => 0.75);
+    for (let frame = 0; frame < 360 && top.aimLockActive; frame++) game.update(dt);
+    assert.equal(top.lockedAimTarget, null);
+    assert.equal(top.npcTarget, pilot);
+
+    const satellite = Object.assign(new Satellite(18300, 10700), { roomId: sector9, vx: 0, vy: 0 });
+    game.hazards.push(satellite);
+    game.indexExperimentalEntity('hazards', satellite);
+    pilot.phaseShifterTimer = 6;
+    top.npcThinkTimer = 0;
+    game.update(dt);
+    assert.equal(top.npcTarget, null);
+    assert.equal(top.shouldFire, false);
 });
 
 test('BBG artwork is drawn on the original centered footprint only in Sector 9', () => {
@@ -114,8 +161,8 @@ test('confirmed BBG defeats award standard RPG rewards and only the final destru
     assert.equal(game.players.includes(first), false);
     assert.equal(game.getExperimentalAreaEntities(sector9, 'players').includes(first), false);
     assert.equal(pilot.lockedAimTarget, null);
-    assert.equal(pilot.totalXP, 2000);
-    assert.equal(pilot.totalCapsulesGained, getNPCCapsuleRewardCount(20));
+    assert.equal(pilot.totalXP, 4000);
+    assert.equal(pilot.totalCapsulesGained, getNPCCapsuleRewardCount(40));
     assert.equal(game.hazards.filter(hazard => hazard.roomId === sector9 && hazard.isDebris).length, 10);
     assert.equal(destroy(game, first, pilot), undefined);
     assert.equal(game.sector9BBGEncounter.respawnAt, null);
@@ -137,8 +184,8 @@ test('confirmed BBG defeats award standard RPG rewards and only the final destru
     });
     game.checkCollisions({ projectiles: shots, asteroids: [], hazards: [] });
     assert.equal(defenders(game).length, 0);
-    assert.equal(pilot.totalXP, 7 * 2000);
-    assert.equal(pilot.totalCapsulesGained, 7 * getNPCCapsuleRewardCount(20));
+    assert.equal(pilot.totalXP, 7 * 4000);
+    assert.equal(pilot.totalCapsulesGained, 7 * getNPCCapsuleRewardCount(40));
     assert.equal(game.sector9BBGEncounter.respawnAt, now + BBG_RESPAWN_MS);
     assert.match(game.experimentalObjectiveMessage.lines[0], /^BBG defeated/);
     assert.equal(game.victoryFadeActive, false);
@@ -164,7 +211,8 @@ test('confirmed BBG defeats award standard RPG rewards and only the final destru
     now++;
     game.update(dt);
     assert.deepEqual(defenders(game).map(ship => [ship.x, ship.y]), anchors);
-    assert.ok(defenders(game).every(ship => !original.includes(ship) && ship.level === 20));
+    assert.ok(defenders(game).every(ship => !original.includes(ship) && ship.level === 40 && ship.npcAlwaysAggressive));
+    assert.ok(defenders(game).every(ship => ship.currentHP === ship.maxHP));
     assert.equal(game.sector9BBGEncounter.respawnAt, null);
     const restored = defenders(game);
     game.update(dt);
@@ -203,6 +251,7 @@ test('co-op snapshots share BBG health, stable defender identities and scoped ef
     assert.equal(visible(3).length, 0);
     const starting = visible(1);
     assert.equal(starting.length, 7);
+    assert.ok(starting.every(defender => defender.level === 40));
     assert.deepEqual(visible(2), starting);
     const [target, survivor] = defenders(game);
     target.spawnImmunityTimer = 0;
@@ -224,7 +273,7 @@ test('co-op snapshots share BBG health, stable defender identities and scoped ef
     assert.equal(view.projectiles[0].owner.id, starting[0].id);
     assert.ok(view.projectiles[0].owner.isDead);
     assert.ok(!view.players.some(player => player.id === starting[0].id));
-    assert.equal(guest.totalXP, 2000);
+    assert.equal(guest.totalXP, 4000);
     assert.equal(pilot.totalXP, 0);
     assert.ok(simulation.snapshot(1).vfx.some(effect => effect.roomId === sector9));
     assert.ok(simulation.snapshot(3).vfx.every(effect => effect.roomId !== sector9));
@@ -255,6 +304,7 @@ test('co-op snapshots share BBG health, stable defender identities and scoped ef
     now = game.sector9BBGEncounter.respawnAt;
     simulation.maintainWorld();
     assert.equal(visible(2).length, 7);
+    assert.ok(visible(2).every(defender => defender.level === 40));
     assert.ok(visible(2).every(defender => !starting.some(old => old.id === defender.id)));
     assert.equal(visible(1).length, 0);
 });
