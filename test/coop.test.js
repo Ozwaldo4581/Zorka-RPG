@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { Player } from '../entities/player.js';
+import { Projectile } from '../entities/projectile.js';
 import { Game, RPG_DEBRIS_SCRAP_VALUE } from '../game.js';
 import { createCoopSimulation } from '../coop/simulation.js';
 import { applyAdventureView, startAdventureView } from '../coop/presentation.js';
@@ -12,6 +13,107 @@ import { validInput, VERSION } from '../coop/protocol.js';
 import { ADVENTURE_SHOP } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
+
+function placeInArea(game, pilot, roomId, x, y) {
+    game.unindexExperimentalEntity('players', pilot);
+    Object.assign(pilot, { roomId, x, y });
+    game.indexExperimentalEntity('players', pilot);
+}
+
+test('recipient snapshots prefetch at open entrances and remove entities after departing', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [pilot, guest] = game.players.filter(player => !player.isNPC);
+    const sector1 = 'experimental-room-1';
+    const sector2 = 'experimental-room-2';
+    const hallway = 'experimental-hallway-1-2';
+    placeInArea(game, guest, sector2, 4800, 9900);
+    game.createExplosion(4800, 9900, 20, sector2);
+    game.playSpatialEvent('laser_fire', 4800, 9900, sector2);
+
+    const start = simulation.snapshot(1);
+    const guestFrame = simulation.snapshot(2);
+    assert.deepEqual(start.areaIds, [sector1]);
+    assert.equal(start.players.some(player => player.pilot === 2), false);
+    assert.deepEqual(start.events, []);
+    assert.equal(start.eventCursor, guestFrame.eventCursor);
+    assert.equal(guestFrame.events.at(-1).roomId, sector2);
+    const guestId = guestFrame.pilot;
+    game.onCoopPresentationEvent({ type: 'damage', combat: true, attacker: pilot.id, roomId: sector2 });
+    assert.equal(simulation.snapshot(1).events.at(-1).attacker, pilot.id);
+
+    placeInArea(game, pilot, hallway, 4800, 8700);
+    const near = simulation.snapshot(1);
+    assert.deepEqual(near.areaIds, [hallway, sector2]);
+    assert.equal(near.players.find(player => player.pilot === 2).id, guestId);
+    assert.equal(near.vfx.length, 1);
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    applyAdventureView(view, near);
+    assert.deepEqual(view.getExperimentalActiveAreaIds(), new Set([hallway, sector2]));
+
+    placeInArea(game, pilot, sector1, 4800, 5375);
+    const departed = simulation.snapshot(1);
+    assert.deepEqual(departed.areaIds, [sector1, hallway]);
+    applyAdventureView(view, departed);
+    assert.equal(view.players.some(player => player.id === guestId), false);
+    assert.equal(view.experimentalAreaIndexes.get(sector2).players.size, 0);
+    assert.equal(view.vfx.length, 0);
+    assert.equal(simulation.snapshot(2).pilot, guestId);
+});
+
+test('a relevant projectile keeps its owner identity after the owner leaves and expires', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [pilot, guest] = game.players.filter(player => !player.isNPC);
+    const shot = Object.assign(new Projectile(pilot.x + 100, pilot.y, 1, 0), {
+        owner: guest, roomId: pilot.roomId
+    });
+    game.addProjectile(shot);
+    const first = simulation.snapshot(1);
+    const ownerId = first.projectiles[0].owner;
+    assert.equal(first.players.some(player => player.id === ownerId), true);
+    placeInArea(game, guest, 'experimental-room-2', 4800, 9900);
+    simulation.expire(2);
+    const frame = simulation.snapshot(1);
+    assert.equal(frame.projectiles[0].id, first.projectiles[0].id);
+    assert.equal(frame.projectiles[0].owner, ownerId);
+    assert.equal(frame.players.some(player => player.id === ownerId), false);
+    assert.equal(frame.references.find(owner => owner.id === ownerId).roomId, guest.roomId);
+
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    applyAdventureView(view, frame);
+    assert.equal(view.projectiles[0].owner.id, ownerId);
+    assert.equal(view.experimentalAreaIndexes.get(guest.roomId).players.size, 0);
+});
+
+test('maximum density co-op snapshots fit a populated shared sector without sending NPC inventories', t => {
+    t.mock.method(Math, 'random', () => 0.25);
+    const simulation = createCoopSimulation();
+    const { game } = simulation;
+    game.asteroidDensityLevel = 5;
+    const roomId = 'experimental-room-8';
+    for (let id = 1; id <= 4; id++) {
+        simulation.admit(id);
+        placeInArea(game, game.players.find(player => player.id === -id), roomId, 18400, 2700);
+    }
+    const owner = game.getHumanPlayer();
+    for (let index = 0; index < 100; index++) {
+        game.addProjectile(Object.assign(new Projectile(18000 + index * 8, 2700, 1, 0), { owner, roomId }));
+    }
+    const frame = simulation.snapshot(1);
+    assert.equal(frame.players.filter(player => player.pilot).length, 4);
+    assert.equal(frame.players.filter(player => player.isNPC && player.entityType !== 'SPRAAK').length, 15);
+    assert.ok(frame.players.filter(player => player.entityType === 'SPRAAK').length > 150);
+    assert.equal(frame.projectiles.length, 100);
+    assert.ok(frame.players.filter(player => player.isNPC).every(player => !Object.hasOwn(player, 'weaponPurchaseTiers')));
+    assert.ok(Buffer.byteLength(JSON.stringify({ type: 'snapshot', tick: 1, world: frame })) < 128 * 1024);
+});
 
 function addCombatTarget(game) {
     const pilot = game.getHumanPlayer();
@@ -79,7 +181,7 @@ test('co-op preserves the initialized world when the final seat expires', () => 
     session.admit(1);
     const areas = game.experimentalRooms;
     session.expire(1);
-    assert.equal(game.players.length, 0);
+    assert.equal(game.players.filter(player => !player.isNPC).length, 0);
     session.admit(2);
     assert.equal(game.experimentalRooms, areas);
     assert.equal(game.getHumanPlayer().id, -2);
@@ -157,7 +259,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
         assert.equal(pilot.isDead, false);
         assert.equal(pilot.totalXP, 100);
         assert.equal(game.players.find(player => player.isExperimentalSpawnSpecter).specterRecoveryScrap, 120);
-        assert.equal(game.asteroids.includes(originalAsteroid), game === coop.game);
+        assert.equal(game.asteroids.includes(originalAsteroid), true);
     }
     assert.deepEqual(movement[0], movement[1]);
 });
@@ -294,7 +396,7 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     simulation.admit(2);
     const host = simulation.game;
     const local = host.players.find(player => player.id === -2);
-    const enemy = host.players.find(player => player.isNPC);
+    const enemy = addCombatTarget(host);
     local.lockedAimTarget = enemy;
     local.clipRounds = 3;
     local.scrap = 25;
@@ -310,7 +412,7 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     assert.equal(pilot.pilot, 2);
     assert.equal(pilot.getPrimaryAmmoState().ammo, 3);
     assert.equal(pilot.scrap, 25);
-    assert.equal(pilot.lockedAimTarget, view.players.find(player => player.isNPC));
+    assert.equal(pilot.lockedAimTarget, view.players.find(player => player.id === frame.players.find(player => player.pilot === 2).target));
     assert.equal(view.camera.x, local.x);
     assert.equal(typeof view.vfx[0].draw, 'function');
     assert.equal(frame.events.at(-1).name, 'laser_fire');

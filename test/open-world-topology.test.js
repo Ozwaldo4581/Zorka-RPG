@@ -136,7 +136,7 @@ function setCrossing(entity, door, from, to) {
 }
 
 test('a fresh pilot crosses every normal entrance both ways with sector encounters present', () => {
-    const game = makeGame(makeAreas().map(area => area.roomNumber > 0 ? { ...area, npcLevel: area.roomNumber } : area));
+    const game = makeGame();
     const pilot = new Player(0, 0, 1);
     game.players.push(pilot);
     assert.equal(pilot.level, 0);

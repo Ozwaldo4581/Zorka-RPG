@@ -2,7 +2,24 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
-The Slice 2 build uses protocol v4. Run the same revision on the host and both browsers. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+The Slice 3 build uses protocol v5. Run the same revision on the host and both browsers. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+
+## Slice 3 snapshot measurements
+
+The loopback probe ran each case for 2.6 seconds with real WebSocket clients and cumulative acknowledgements. Idle cases held a populated world fixed to measure snapshot delivery. Combat cases used live NPC AI, physics, and pilot fire. Packet sizes below are maximum JSON frame sizes rounded to 0.1 KiB. Rates are snapshots per second for each recipient.
+
+| Pilots' sectors | Idle max | Combat max | Combat snapshot rate | Combat p95 simulation step |
+| --- | ---: | ---: | ---: | ---: |
+| 8 | 15.4 KiB | 46.3 KiB | 30.0 | 4.1 ms |
+| 8 / 8 | 16.7 KiB | 45.7 KiB | 30.0 | 3.7 ms |
+| 2 / 8 | 15.5 KiB | 47.1 KiB | 30.0 | 5.6 ms |
+| 8 / 8 / 8 / 8 | 19.3 KiB | 50.8 KiB | 30.0 | 3.4 ms |
+| 2 / 4 / 6 / 8 | 15.5 KiB | 42.2 KiB | 30.0 | 10.8 ms |
+| 8 / 8 / 8 / 8, maximum asteroid density | — | 85.6 KiB | 29.2 | 12.1 ms |
+
+All measured frames stayed below 128 KiB. No frame was rejected, and sampled outbound queues were empty. These are short loopback measurements. Sustained fights, higher latency, and internet-tunnel pacing remain unmeasured for Slice 3.
+
+The Slice 2 suite count fell from 274 to 270 because 12 checks for the old terminals, Space Bar, global difficulty, or world reset were retired and eight checks for the live world, starter zone, shop, and save compatibility were added. Current tests still cover entrance geometry, traversal, collision categories, minimap projection, and purchase eligibility. Slice 3 adds regional population, lifecycle, and recipient snapshot coverage.
 
 ## One-time internet setup
 
@@ -37,7 +54,7 @@ Verify that `index.html` and `assets/` are at the archive root, then use an auth
 
 ## Reconnect and session timing
 
-Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. The host pauses simulation when everyone disconnects, and seat reservation time keeps running. Respawns keep advancing when the connected pilots are dead.
+Connections have 30 seconds to reclaim a reserved seat after loss. Enter the same code from the same tab to present its private resume credential. A successful resume takes over the pilot and disconnects the previous socket. A pilot who joins after expiry starts fresh. A disconnected ship remains in the fight until its seat expires, with held input cleared. Its existing recovery Specter and late projectiles remain in the world. When everyone disconnects, the host pauses flight, AI, and physics. Seat reservations and ordinary NPC respawn deadlines keep running. Respawns keep advancing when the connected pilots are dead.
 
 ## Baseline and release checks
 

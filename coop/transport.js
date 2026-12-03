@@ -137,6 +137,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             if (!matches(message.code, roomCode)) return reject(socket, 'invalid-code');
 
             expire(Date.now());
+            simulation.maintainWorld?.();
             const resume = message.resume;
             if (resume !== undefined) {
                 if (typeof resume !== 'string' || !pilots.has(resume)) return reject(socket, 'resume-expired');
@@ -176,6 +177,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
         previousTime = now;
         if (!connected.length) {
             accumulator = 0;
+            simulation.maintainWorld?.();
             return;
         }
 

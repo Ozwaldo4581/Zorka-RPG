@@ -26,7 +26,7 @@ Death has a meaningful cost, but Adventure is not a one-life Arcade run. The pla
 
 ### Exploration and regional difficulty
 
-Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. The three shortcuts remain closed while their player-specific unlocks are in development. Sector 1 provides the starter asteroid fields and level-one Spraaks. Regional NPCs and the Sector 9 encounter will be added in later slices.
+Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. The three shortcuts remain closed while their player-specific unlocks are in development. Sector 1 provides the starter asteroid fields and level-one Spraaks. Sectors 2–8 increase ordinary ship population and level by sector. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby. Regional Spraaks also use sector level. The Sector 9 encounter remains deferred.
 
 ## Current Adventure loop
 
@@ -34,7 +34,7 @@ Adventure spans nine sectors connected by physical hallways. The normal route is
 2. Break asteroids for Scrap, fight Spraaks for XP, and apply available level upgrades.
 3. Fly northwest to the Sector 1 shop for weapons, utilities, and ship modifications. Ships keep their momentum while shopping, and hazards can still cause damage.
 4. Follow the south hallway to Sector 2 and explore the remaining sectors. Return to Sector 1 to shop.
-5. On death, return to Sector 1 with established progression and a recovery Specter that offers a portion of the lost Scrap.
+5. On death, return to Sector 1 with established progression and a recovery Specter that offers a portion of the lost Scrap. Regional enemies, asteroid fields, and pending replacements remain in the current world.
 
 ## Design guardrails
 

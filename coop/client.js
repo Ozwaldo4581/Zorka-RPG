@@ -175,7 +175,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 game.coopShipPose = shipMotion.pose;
                 game.coopProjectilePose = shipMotion.pose;
                 lastSnapshotAt = -Infinity;
-                lastEvent = message.world.events.at(-1)?.sequence || 0;
+                lastEvent = message.world.eventCursor;
                 canvas.focus();
             } else if (message.type === 'rejected') {
                 lastStatus = reasons[message.reason] || 'The host rejected the connection.';
@@ -199,9 +199,9 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 if (pilot) {
                     for (const event of frame.events) {
                         if (event.sequence <= lastEvent) continue;
-                        lastEvent = event.sequence;
                         playAdventureEvent(game, event, pilot);
                     }
+                    lastEvent = frame.eventCursor;
                 }
                 if (connection.readyState === WebSocket.OPEN) {
                     connection.send(JSON.stringify({ type: 'ack', tick }));

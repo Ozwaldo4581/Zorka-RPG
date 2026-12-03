@@ -3,8 +3,8 @@ import { Camera } from '../camera.js';
 import { Player } from '../entities/player.js';
 import { Game, GAME_MODE } from '../game.js';
 
-export function createCoopSimulation() {
-    const game = new Game(null, { headless: true });
+export function createCoopSimulation({ now } = {}) {
+    const game = new Game(null, { headless: true, now });
     game.coopPilots = new WeakSet();
     game.coopCameras = new Map();
     const activePilots = new Map();
@@ -54,6 +54,9 @@ export function createCoopSimulation() {
             game.update(dt);
             for (const [pilot, camera] of game.coopCameras) camera.follow(pilot);
         },
+        maintainWorld() {
+            game.reconcileExperimentalNPCRespawns();
+        },
         expire(id) {
             const pilot = activePilots.get(id);
             if (!pilot) return;
@@ -64,11 +67,15 @@ export function createCoopSimulation() {
             game.coopCameras.delete(pilot);
         },
         snapshot(id) {
+            const pilot = activePilots.get(id);
+            const areaIds = game.getExperimentalPilotAreaIds(pilot);
             return {
-                pilot: entityId(activePilots.get(id)),
-                shopAvailable: game.canUseAdventureShop(activePilots.get(id)),
-                ...describeAdventureView(game, entityId),
-                events: [...events]
+                pilot: entityId(pilot),
+                shopAvailable: game.canUseAdventureShop(pilot),
+                ...describeAdventureView(game, areaIds, entityId),
+                events: events.filter(event => areaIds.has(event.roomId)
+                    || event.pilot === pilot?.id || (event.combat && event.attacker === pilot?.id)),
+                eventCursor: eventSequence
             };
         }
     };

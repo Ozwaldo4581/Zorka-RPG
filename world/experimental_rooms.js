@@ -20,9 +20,10 @@ export const EXPERIMENTAL_WALL_INDEX_CELL_SIZE = 512;
 const FULL_ARENA_POPULATION = Object.freeze({
     densitySource: 'ARENA_OPTIONS', scale: 'FULL_ARENA', independentlyResolved: true
 });
+const ORDINARY_NPC_COUNTS = Object.freeze({ 2: 3, 3: 5, 4: 7, 5: 9, 6: 11, 7: 13, 8: 15 });
 const STARTER_POPULATION = Object.freeze({ ...FULL_ARENA_POPULATION, ordinaryNPCsAllowed: false });
 const BBG_ONLY_POPULATION = Object.freeze({
-    ...FULL_ARENA_POPULATION, ordinaryNPCsAllowed: false, specialEncounterNPCsAllowed: true
+    ordinaryNPCsAllowed: false, specialEncounterNPCsAllowed: true
 });
 
 
@@ -386,6 +387,7 @@ function buildWalls(shell, entranceShells, interiorWalls = []) {
 }
 
 function createRoomShell(roomNumber, left, top, width, height) {
+    const npcCount = ORDINARY_NPC_COUNTS[roomNumber] || 0;
     return {
         roomNumber,
         id: roomIdFor(roomNumber),
@@ -393,7 +395,11 @@ function createRoomShell(roomNumber, left, top, width, height) {
         origin: point(left, top),
         width, height,
         bounds: boundsAt(left, top, width, height),
-        population: roomNumber === SECTOR_9_BBG_ENCOUNTER.roomNumber ? BBG_ONLY_POPULATION : FULL_ARENA_POPULATION
+        npcCount,
+        npcLevel: npcCount ? roomNumber : null,
+        spraakLevel: roomNumber === 1 || npcCount ? roomNumber : null,
+        population: roomNumber === 1 ? STARTER_POPULATION
+            : npcCount ? FULL_ARENA_POPULATION : BBG_ONLY_POPULATION
     };
 }
 
@@ -437,7 +443,7 @@ function buildExperimentalAreas(shells, connections) {
 }
 
 export function createExperimentalOpenWorldAreas(roomWidth, roomHeight) {
-    const starter = { ...createRoomShell(1, 0, 0, roomWidth, roomHeight), population: STARTER_POPULATION, spraakLevel: 1 };
+    const starter = createRoomShell(1, 0, 0, roomWidth, roomHeight);
     const rooms = new Map([[1, starter]]);
     const hallways = [];
     const connections = [];

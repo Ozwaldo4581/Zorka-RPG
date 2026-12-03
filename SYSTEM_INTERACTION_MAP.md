@@ -18,9 +18,9 @@ On blur, visibility change, modal transition or death, use existing input/lock r
 
 ## World → areas → entities
 
-`world/experimental_rooms.js` → Game initializes the nine sectors and connecting hallways → starter entities enter canonical arrays → derived wall and area indexes → collision, rendering, minimap, and audio queries.
+`world/experimental_rooms.js` → Game initializes the nine sectors and connecting hallways → sector populations enter canonical arrays → derived wall and area indexes → collision, rendering, minimap, and audio queries.
 
-Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain their collision filtering. Starter asteroid and satellite populations use the existing RPG density and replacement rules. Spraak level comes from the starter sector definition. The host bypasses presentation-only dialogue updates.
+Normal entrances admit human pilots after physical clearance at any character level. Ordinary NPCs, projectiles, and hazards retain their collision filtering. Regional asteroid and satellite populations use the existing RPG density and replacement rules. Spraak level comes from the asteroid sector. A confirmed ordinary NPC death removes its canonical entity and adds one deadline for that sector. Due deadlines are serviced independently of the active-area set. The host bypasses presentation-only dialogue updates.
 
 ## Combat → progression and feedback
 
@@ -36,18 +36,18 @@ Utility input → Game/Player eligibility and intent → ability-specific Player
 
 ## Human death → recovery → persistence
 
-Confirmed human death → Game captures pre-death Scrap into `pendingSpecterRecoveryScrap` → clears Player Scrap → saves authoritative progression/encounter snapshot → resets transient life/world state → return to Sector 1 → spawn one respawn Specter with `specterRecoveryScrap` → clear pending value.
+Confirmed human death → Game captures pre-death Scrap into `pendingSpecterRecoveryScrap` → clears Player Scrap → saves personal progression → resets personal transient state while preserving the world → return to Sector 1 → spawn one respawn Specter with `specterRecoveryScrap` → clear pending value.
 
 Rewarded respawn Specter kill → `floor(specterRecoveryScrap * 0.1)` debris at death position; other Specters derive the same fraction from current human Scrap. No Specter XP and no duplicate reward. Expiration/removal follows canonical/index cleanup rather than the rewarded kill path.
 
-Game coordinates `Player.getPersistentProgressionSnapshot()` plus encounter and compatibility fields → `ExperimentalProfileStore` normalization/localStorage. Loading reverses the flow: stored snapshot → normalize → Player applies owned progression → initialize runtime world. No DOM-derived save state; no transient entity/index serialization as a second world owner.
+Game coordinates `Player.getPersistentProgressionSnapshot()` plus legacy compatibility fields → `ExperimentalProfileStore` normalization/localStorage. Loading reverses the flow: stored snapshot → normalize → Player applies owned progression → initialize runtime world. Legacy encounter levels round-trip as save data. World entities and indexes belong to the active session.
 
 ## Verification seams
 
 | Flow | Focused test references (under `test/`) |
 | --- | --- |
 | Startup/profile controls | `startup-runtime.test.js`, `rpg-save-toast-damage.test.js` |
-| Topology and ordinary population | `adventure-runtime.test.js`, `open-world-topology.test.js`, `spatial-hash.test.js` |
+| Topology and ordinary population | `adventure-runtime.test.js`, `open-world-topology.test.js`, `regional-population.test.js`, `spatial-hash.test.js` |
 | Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
 | Economy and persistence | `adventure-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
@@ -59,6 +59,6 @@ Test filenames may retain historical terminology. Inspect actual assertions and 
 
 ## Private co-op authority
 
-Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative collision, rewards, room and respawn state → complete tick-numbered snapshot → browser tactical view and personal HUD.
+Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative collision, rewards, room and respawn state → tick-numbered snapshot scoped to the recipient → browser tactical view and personal HUD.
 
-A resume credential follows its original pilot through a 30-second seat reservation. Expired seats free capacity and remove their ship and camera. In-flight shots retain the original owner object and award XP to it when eligible. Expired pilot progression becomes inaccessible after their final surviving references are gone. Existing recovery Specters retain ordinary pickup eligibility and expire on simulation time. With no connected pilot the host clears the step accumulator. Wall-clock seat expiry continues.
+A resume credential follows its original pilot through a 30-second seat reservation. Expired seats free capacity and remove their ship and camera. In-flight shots retain the original owner object and award XP to it when eligible. Expired pilot progression becomes inaccessible after their final surviving references are gone. Existing recovery Specters retain ordinary pickup eligibility and expire on simulation time. With no connected pilot the host clears the physics step accumulator. Seat expiry and ordinary NPC respawn deadlines continue. The client replaces its local view on each snapshot and hydrates off-area entity references without adding them to render indexes.

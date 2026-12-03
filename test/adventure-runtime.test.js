@@ -20,12 +20,12 @@ test('live solo and co-op start at the center of the restored world with both st
         assert.equal(game.experimentalRooms.length, 20);
         assert.equal(game.experimentalDoors.length, 22);
         assert.equal(game.experimentalRooms.some(area => area.id.startsWith('experimental-sector-0-')), false);
-        assert.equal(game.players.some(player => player.isNPC && !(player instanceof Spraak)), false);
+        const starterPlayers = game.getExperimentalAreaEntities(pilot.roomId, 'players');
+        assert.equal(starterPlayers.some(player => player.isNPC && !(player instanceof Spraak)), false);
         assert.equal(game.getExperimentalEncounterState(pilot.roomId), null);
         assert.deepEqual(new Set(game.asteroids.map(asteroid => asteroid.orbit.clusterId)), new Set(['bottom-left', 'top-right']));
-        assert.ok(game.asteroids.every(asteroid => asteroid.roomId === pilot.roomId));
-        assert.ok(game.players.filter(player => player instanceof Spraak).every(spraak => spraak.level === 1));
-        assert.ok(game.players.some(player => player instanceof Spraak));
+        assert.ok(starterPlayers.filter(player => player instanceof Spraak).every(spraak => spraak.level === 1));
+        assert.ok(starterPlayers.some(player => player instanceof Spraak));
     }
 });
 
@@ -49,7 +49,8 @@ test('starter asteroid spawn and destruction still roll independently for level-
     timers[0]();
     assert.equal(countSpraaks(), initial + 2);
     assert.equal(game.asteroids.at(-1).orbit.clusterId, clusterId);
-    assert.ok(game.players.filter(player => player instanceof Spraak).every(spraak => spraak.level === 1));
+    assert.ok(game.getExperimentalAreaEntities(pilot.roomId, 'players')
+        .filter(player => player instanceof Spraak).every(spraak => spraak.level === 1));
 });
 
 test('legacy profile loads and saves RPG progression while its old encounter level stays inert', t => {
@@ -72,8 +73,10 @@ test('legacy profile loads and saves RPG progression while its old encounter lev
     assert.equal(pilot.getWeaponPurchaseTier('Laser'), 1);
     assert.equal(pilot.ownsUtility('Boost'), true);
     assert.equal(pilot.shipUpgrades.hullProtection, 1);
-    assert.equal(game.experimentalEncounterStates.size, 0);
-    assert.equal(game.players.some(player => player.isNPC), false);
+    assert.equal(game.getExperimentalEncounterState(pilot.roomId), null);
+    const regionalNPCs = game.players.filter(player => player.isOrdinaryExperimentalNPC);
+    assert.equal(regionalNPCs.length, 63);
+    assert.ok(regionalNPCs.every(player => player.level === game.getExperimentalRoom(player.roomId).npcLevel));
     assert.equal(game.saveExperimentalProfile(pilot), true);
     assert.equal(store.getProfile(0).encounterLevel, 89);
     assert.deepEqual(store.getProfile(0).unlockedShortcutIds, legacy.unlockedShortcutIds);
@@ -100,20 +103,6 @@ test('solo shop suppresses flight inputs while asteroid orbits and hazard damage
     assert.equal(pilot.isThrusting, false);
     assert.equal(pilot.clipRounds, ammo);
     assert.equal(pilot.spawnImmunityTimer, 0);
-});
-
-test('Adventure NPC death reconciles the canonical population to one', () => {
-  const human = new Player(100, 100, 1);
-  const npc = new Player(200, 200, 2); npc.isNPC = true; npc.isOrdinaryExperimentalNPC = true; npc.roomId = 'experimental-room-1';
-  const game = {
-    gameState: GAME_MODE.EXPERIMENTAL, players: [human, npc], experimentalAreaIndexes: new Map(),
-    experimentalRooms: [{ id: npc.roomId, roomNumber: 1 }],
-    experimentalEncounterStates: new Map([[npc.roomId, { npcLevel: 1 }]]),
-    spawnOrdinaryExperimentalRoomNPCs(roomId, placed, count) { const replacement = new Player(300, 300, 3); replacement.isNPC = true; replacement.isOrdinaryExperimentalNPC = true; replacement.roomId = roomId; this.players.push(replacement); return [replacement]; }
-  };
-  game.experimentalAreaIndexes.set(npc.roomId, { players: new Set([npc]) });
-  Game.prototype.resolveExperimentalOrdinaryNPCDeath.call(game, npc);
-  assert.equal(game.players.filter(player => player.isNPC && !player.isDead).length, 1);
 });
 
 test('Adventure minimap uses an undistorted full-world projection', () => {
