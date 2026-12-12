@@ -13,7 +13,7 @@ const BASE_PROJECTILE_SPEED = 1200;
 const NORMAL_SHIP_SPEED_CAP = 800;
 export const HUMAN_MOVEMENT_COEFFICIENT = 1;
 export const NPC_MOVEMENT_COEFFICIENT = 0.8;
-export const BASE_PROJECTILE_CAPACITY = 12;
+export const BASE_PROJECTILE_CAPACITY = 18;
 export const PROJECTILE_CAPACITY_UPGRADE = 2;
 export const CLIP_RELOAD_DURATION = 3;
 export const MISSILE_RELOAD_DURATION = 12;
@@ -850,7 +850,7 @@ export class Player {
     getClipCapacity() {
         const standardCapacity = this.getStandardProjectileCapacity();
         const baseProjectile = this.resolveBaseProjectile();
-        if (baseProjectile.isLaser) return Math.round(standardCapacity * 0.5);
+        if (baseProjectile.isLaser) return Math.round(standardCapacity * 0.8);
         if (baseProjectile.isOrb) return Math.round(standardCapacity * 0.33333);
         return standardCapacity;
     }
