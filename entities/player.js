@@ -1021,7 +1021,7 @@ export class Player {
         isAimTargetValid = null,
         isNPCTargetCandidate = null,
         usesNPCCombatPatterns = false,
-        allowTransformations = true,
+        allowTransformations = false,
         worldRules = null,
         touchIntent = null,
         pilotIntent = null,
