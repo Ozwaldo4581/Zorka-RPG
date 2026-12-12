@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
+import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { Asteroid } from '../entities/asteroid.js';
@@ -15,6 +16,12 @@ import { unpackAdventureSnapshot } from '../coop/snapshot-codec.js';
 import { ADVENTURE_SHOP, EXPERIMENTAL_SHORTCUT_ID } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
+
+const neutralInput = {
+    type: 'input', seq: 0, forward: 0, strafe: 0, trigger: 0, controller: false, touch: false,
+    hook: false, aim: null, controllerAim: null, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false,
+    cancelBrake: false
+};
 
 function assertAngle(actual, expected) {
     const delta = actual - expected;
@@ -269,12 +276,92 @@ test('co-op shop validates all purchases while simulation and the other pilot ke
     assert.ok(buyer.currentHP + buyer.shieldCharges < health + 1);
 });
 
-test('co-op protocol drops the obsolete round action and validates shop input', () => {
-    const input = { seq: 1, forward: 0, strafe: 0, trigger: 0, controller: false, touch: false,
-        hook: false, aim: 0, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false, shopOpen: true };
+test('co-op protocol validates independent lock directions and preserves movement limits', () => {
+    const input = { ...neutralInput, shopOpen: true };
     assert.equal(validInput({ ...input, action: 'utility:Boost' }), true);
     assert.equal(validInput({ ...input, action: 'round' }), false);
     assert.equal(validInput({ ...input, shopOpen: 'true' }), false);
+    assert.equal(validInput({ ...input, cancelBrake: undefined }), false);
+    assert.equal(validInput({ ...input, forward: 1.01 }), false);
+    assert.equal(validInput({ ...input, strafe: -1.01 }), false);
+    assert.equal(validInput({ ...input, distance: 4097 }), false);
+    assert.equal(validInput({ ...input, aim: Math.PI + 0.01 }), false);
+    assert.equal(validInput({ ...input, controllerAim: NaN }), false);
+    assert.equal(validInput({ ...input, action: 'lock', lockAim: Math.PI, distance: 350 }), true);
+    assert.equal(validInput({ ...input, action: 'lock', lockAim: null }), false);
+    assert.equal(validInput({ ...input, action: 'lock' }), false);
+    assert.equal(validInput({ ...input, action: 'lt-press', lockAim: null }), false);
+    assert.equal(validInput({ ...input, action: 'lt-press', lockAim: null, controller: true }), true);
+    assert.equal(validInput({ ...input, action: 'lt-press', lockAim: -Math.PI, controller: true, trigger: 0.5 }), true);
+    assert.equal(validInput({ ...input, action: 'lt-press', lockAim: Infinity, controller: true }), false);
+    assert.equal(validInput({ ...input, action: 'lt-release', lockAim: 0 }), false);
+    assert.equal(validInput({ ...input, action: 'controller-lost' }), true);
+    assert.equal(validInput({ ...input, action: 'reset' }), true);
+});
+
+test('co-op transport keeps ordered lock edges and reset drops only unprocessed flight', { timeout: 5000 }, async t => {
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock);
+    const origin = 'http://localhost:5173';
+    let didStep;
+    const session = createCoopTransport({
+        port: 0, origins: new Set([origin]),
+        simulation: {
+            admit() {}, expire() {}, snapshot() { return { eventCursor: 0 }; },
+            step(_dt, inputs) { didStep?.(inputs.get(1)); }
+        }
+    });
+    t.after(() => session.close());
+    await once(session.server, 'listening');
+    const socket = new WebSocket(`ws://127.0.0.1:${session.server.address().port}`, { origin });
+    await once(socket, 'open');
+    const admitted = once(socket, 'message');
+    socket.send(JSON.stringify({ type: 'join', version: VERSION, code: session.roomCode, claim: session.hostClaim }));
+    assert.equal(JSON.parse((await admitted)[0]).type, 'admitted');
+    const [hostSocket] = session.server.clients;
+    let seq = 0;
+    async function sendBatch(...packets) {
+        const lastSeq = seq + packets.length - 1;
+        const received = new Promise(resolve => {
+            function onPacket(data) {
+                if (JSON.parse(data).seq !== lastSeq) return;
+                hostSocket.off('message', onPacket);
+                resolve();
+            }
+            hostSocket.on('message', onPacket);
+        });
+        for (const input of packets) socket.send(JSON.stringify({ ...neutralInput, ...input, seq: seq++ }));
+        await received;
+        const step = new Promise(resolve => { didStep = resolve; });
+        clock += 17;
+        return step;
+    }
+
+    const ordered = await sendBatch({ action: 'lt-release', controller: true, trigger: 0.25 },
+        { action: 'lt-press', lockAim: Math.PI / 2, controller: true, trigger: 0.7 },
+        { action: 'lock', lockAim: Math.PI, distance: 750, aim: -Math.PI / 2 },
+        { aim: 0.2, controller: true, trigger: 0.7, controllerAim: -Math.PI / 2 });
+    assert.equal(ordered.aim, 0.2);
+    assert.equal(ordered.controllerAim, -Math.PI / 2);
+    assert.equal(ordered.controller, true);
+    assert.deepEqual(ordered.actions, [{ value: 'lt-release' }, { value: 'lt-press', lockAim: Math.PI / 2 },
+        { value: 'lock', lockAim: Math.PI, distance: 750 }]);
+
+    const released = await sendBatch({ action: 'lock', lockAim: 0, distance: 750 },
+        { action: 'lt-press', lockAim: null, controller: true, trigger: 0.7 },
+        { action: 'missile' }, { action: 'unlock' }, { action: 'lt-release', controller: true, trigger: 0.25 });
+    assert.deepEqual(released.actions, [{ value: 'missile' }, { value: 'unlock' }, { value: 'lt-release' }]);
+    const disconnected = await sendBatch({ action: 'lt-press', lockAim: 1, controller: true, trigger: 0.7 },
+        { action: 'lock', lockAim: 2, distance: 500 }, { action: 'controller-lost' });
+    assert.deepEqual(disconnected.actions, [{ value: 'lock', lockAim: 2, distance: 500 }, { value: 'controller-lost' }]);
+
+    const reset = await sendBatch({ action: 'ability:Space' }, { action: 'utility:Boost', shopOpen: true },
+        { action: 'reset', forward: -1, aim: 1, controllerAim: 0, controller: true, trigger: 1,
+            cancelBrake: true, fire: true, hook: true, magnet: true });
+    assert.deepEqual(reset.actions, [{ value: 'utility:Boost' }, { value: 'reset' }]);
+    assert.deepEqual([reset.forward, reset.aim, reset.controllerAim, reset.trigger,
+        reset.cancelBrake, reset.fire, reset.hook, reset.magnet], [0, null, null, 0, false, false, false, false]);
+    assert.equal(reset.controller, true);
 });
 
 test('co-op preserves the initialized world when the final seat expires', () => {
@@ -390,6 +477,7 @@ test('host claim, four seats, resume takeover, late snapshot and shutdown', { ti
     const candidates = await Promise.all([join(), join(), join(), join()]);
     assert.equal(candidates.filter(({ result }) => result.type === 'admitted').length, 3);
     assert.equal(candidates.filter(({ result }) => result.reason === 'room-full').length, 1);
+    assert.equal((await join({ version: VERSION - 1 })).result.reason, 'incompatible-build');
     assert.equal((await join({ version: VERSION + 1 })).result.reason, 'incompatible-build');
     const hostClosed = once(host.socket, 'close');
     const slow = [];
@@ -458,15 +546,20 @@ test('co-op input timeout and last-pilot disconnect clear locks before resume', 
     };
     const pilot = simulation.game.getHumanPlayer();
     const target = addCombatTarget(simulation.game);
-    const sendLock = seq => socket.send(JSON.stringify({ type: 'input', seq, action: 'lock',
-        aim: 0, distance: 350, forward: 0, strafe: 0, axes: 'ABSOLUTE', controller: false,
-        trigger: 0, touch: false, hook: false, magnet: false, fire: false }));
+    pilot.purchasedUtilities['Scrap Magnet'] = true;
+    pilot.purchasedUtilities['Beam Hook'] = true;
+    const sendLock = seq => socket.send(JSON.stringify({ ...neutralInput, seq, action: 'lock',
+        aim: 0, lockAim: 0, distance: 350, hook: true, magnet: true }));
     socket.send(JSON.stringify({ type: 'ack', tick: admitted.tick }));
     sendLock(0);
     await waitForLock(true);
     assert.equal(pilot.lockedAimTarget, target);
+    assert.equal(pilot.scrapMagnetActive, true);
+    assert.equal(pilot.beamHookTarget, target);
     await waitForLock(false);
     assert.equal(pilot.lockedAimTarget, null);
+    assert.equal(pilot.scrapMagnetActive, false);
+    assert.equal(pilot.beamHookTarget, null);
 
     sendLock(1);
     await waitForLock(true);
@@ -474,6 +567,8 @@ test('co-op input timeout and last-pilot disconnect clear locks before resume', 
     socket.close();
     await disconnected;
     assert.equal(pilot.lockedAimTarget, null);
+    assert.equal(pilot.scrapMagnetActive, false);
+    assert.equal(pilot.beamHookTarget, null);
     const resumed = await join({ resume: admitted.resume });
     assert.equal(resumed.admitted.id, admitted.id);
     assert.equal(read(resumed.admitted).target, undefined);
@@ -527,8 +622,7 @@ test('two co-op pilots at the same shortcut receive their own access, feedback a
     // Host input may include unknown properties, but the host owns position and progression.
     Object.assign(pilot, { x: 45, y: 2700, vx: -800, vy: 0 });
     Object.assign(guest, { x: 125, y: 2700, vx: -800, vy: 0 });
-    const forged = { seq: 0, forward: 0, strafe: -1, trigger: 0, controller: false, touch: false,
-        hook: false, aim: 0, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false,
+    const forged = { ...neutralInput, strafe: -1, aim: 0, cancelBrake: true,
         roomId: sector4, x: -4075, y: 2700, unlockedShortcutIds: [blue] };
     assert.ok(validInput(forged));
     for (let i = 0; i < 14; i++) simulation.step(dt, new Map([[-guest.id, forged]]));
@@ -718,8 +812,11 @@ test('co-op mouse and controller pilots face independent host locks and fire fro
     const mouseTarget = addTarget(mouse, -400, 0);
     const controllerTarget = addTarget(controller, 0, -350);
     const step = (first, second) => simulation.step(dt, new Map([[1, first], [2, second]]));
-    const controllerIntent = { controller: true, trigger: 1, aim: -Math.PI / 2 };
-    step({ aim: 0, actions: [{ value: 'lock', aim: Math.PI, distance: 400 }] }, controllerIntent);
+    const controllerIntent = { controller: true, trigger: 1, aim: -Math.PI / 2, controllerAim: -Math.PI / 2 };
+    const press = { value: 'lt-press', lockAim: controllerIntent.controllerAim };
+    const release = { value: 'lt-release' };
+    step({ aim: 0 }, { ...controllerIntent, trigger: 0 });
+    step({ aim: 0, actions: [{ value: 'lock', lockAim: Math.PI, distance: 400 }] }, { ...controllerIntent, actions: [press] });
     assert.equal(mouse.lockedAimTarget, mouseTarget);
     assert.equal(controller.lockedAimTarget, controllerTarget);
     assertAngle(mouse.rotation, -Math.PI / 2);
@@ -777,17 +874,129 @@ test('co-op mouse and controller pilots face independent host locks and fire fro
     assert.equal(mouse.lockedAimTarget, null);
     assertAngle(mouse.rotation, Math.PI / 2);
     assert.equal(controller.lockedAimTarget, controllerTarget);
-    step({ aim: 0 }, { ...controllerIntent, trigger: 0.25, aim: Math.PI });
+    step({ aim: 0 }, { ...controllerIntent, trigger: 0.25, aim: Math.PI, actions: [release] });
     assert.equal(controller.lockedAimTarget, null);
     assertAngle(controller.rotation, -Math.PI / 2);
 
-    step({ aim: 0 }, controllerIntent);
+    step({ aim: 0 }, { ...controllerIntent, actions: [press] });
     assert.equal(controller.lockedAimTarget, controllerTarget);
-    step({ aim: 0 }, { controller: false, aim: 0 });
+    step({ aim: 0 }, { controller: false, aim: 0, actions: [{ value: 'controller-lost' }] });
     assert.equal(controller.lockedAimTarget, null);
     assertAngle(controller.rotation, Math.PI / 2);
     step({ aim: 0 }, controllerIntent);
     assert.equal(controller.lockedAimTarget, null, 'a reconnect with LT held requires a release');
+});
+
+test('co-op resolves ordered requests using each lock source and isolates controller loss', t => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [pilot, guest] = game.players.filter(player => !player.isNPC);
+    function target(dx, dy) {
+        const asteroid = Object.assign(new Asteroid(pilot.x + dx, pilot.y + dy, 'small'), {
+            roomId: pilot.roomId, vx: 0, vy: 0
+        });
+        game.asteroids.push(asteroid);
+        game.indexExperimentalEntity('asteroids', asteroid);
+        return asteroid;
+    }
+    const west = target(-600, 0);
+    const north = target(0, -600);
+    t.mock.method(game, 'getAimLockCandidates', () => [west, north].map((entity, stableIndex) => ({
+        entity, stableIndex, tiePriority: 0
+    })));
+    const mouseLock = { value: 'lock', lockAim: Math.PI, distance: 600 };
+    const mouseMiss = { value: 'lock', lockAim: Math.PI / 2, distance: 900 };
+    const ltLock = { value: 'lt-press', lockAim: -Math.PI / 2 };
+    const ltMiss = { value: 'lt-press', lockAim: Math.PI / 2 };
+    const ltRelease = { value: 'lt-release' };
+    const controllerHeld = { controller: true, trigger: 0.65, aim: 0, controllerAim: Math.PI / 2 };
+    const step = (first, second = neutralInput) => simulation.step(dt, new Map([[1, first], [2, second]]));
+
+    step({ controller: true, trigger: 0 }, { actions: [mouseLock] });
+    step({ ...controllerHeld, actions: [ltLock, mouseLock] });
+    assert.equal(pilot.lockedAimTarget, west, 'later successful mouse request wins');
+    assert.equal(pilot.aimLockSource, 'mouse');
+    step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
+    assert.equal(pilot.lockedAimTarget, west, 'older held LT cannot reclaim after takeover');
+
+    step({ ...controllerHeld, trigger: 0.25, actions: [ltRelease] });
+    assert.equal(pilot.lockedAimTarget, west, 'LT release preserves the mouse-owned lock');
+    step({ ...controllerHeld, actions: [ltMiss] });
+    assert.equal(pilot.lockedAimTarget, west, 'LT initial miss preserves the valid mouse lock');
+    step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
+    assert.equal(pilot.lockedAimTarget, north, 'deliberate later search success transfers the lock');
+
+    step({ ...controllerHeld, actions: [{ value: 'unlock' }, mouseMiss] });
+    assert.equal(pilot.lockedAimTarget, north, 'RMB release and a new miss preserve the LT lock');
+    step({ ...controllerHeld, actions: [ltRelease, mouseLock, ltLock] });
+    assert.equal(pilot.lockedAimTarget, north, 'a later LT request uses its captured direction');
+    assert.equal(pilot.aimLockSource, 'controller');
+
+    step({ aim: 0, strafe: 1, axes: 'ABSOLUTE', actions: [{ value: 'controller-lost' }] });
+    assert.equal(pilot.lockedAimTarget, null);
+    assert.ok(pilot.vx > 0, 'controller loss preserves new keyboard thrust');
+    assert.equal(guest.lockedAimTarget, west);
+    assert.equal(guest.aimLockSource, 'mouse');
+    step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
+    assert.equal(pilot.lockedAimTarget, null, 'reconnecting with an already held LT requires release');
+
+    step({ ...controllerHeld, actions: [ltRelease, ltMiss] });
+    assert.equal(pilot.controllerAimLockPhase, 'SEARCHING');
+    step({ ...controllerHeld, controllerAim: -Math.PI / 2, actions: [mouseLock] });
+    assert.equal(pilot.lockedAimTarget, west, 'a successful mouse request cancels the older LT search');
+    step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
+    assert.equal(pilot.lockedAimTarget, west);
+    step({ aim: 0, actions: [{ value: 'controller-lost' }] });
+    assert.equal(pilot.lockedAimTarget, west, 'controller loss preserves its pilot’s mouse-owned lock');
+});
+
+test('co-op applies each movement axis once using the host-confirmed heading', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    simulation.admit(2);
+    const { game } = simulation;
+    const [absolute, relative] = game.players.filter(player => !player.isNPC);
+    relative.x += 1000;
+    const target = Object.assign(new Asteroid(relative.x - 450, relative.y, 'small'), {
+        roomId: relative.roomId, vx: 0, vy: 0
+    });
+    game.asteroids.push(target);
+    game.indexExperimentalEntity('asteroids', target);
+    t.mock.method(game, 'getAimLockCandidates', () => [{ entity: target, stableIndex: 0, tiePriority: 0 }]);
+    const lockWest = { value: 'lock', lockAim: Math.PI, distance: 450 };
+    const movement = { aim: 0, forward: -0.75, cancelBrake: false };
+    simulation.step(dt, new Map([
+        [1, { ...movement, axes: 'ABSOLUTE' }],
+        [2, { ...movement, axes: 'RELATIVE', actions: [lockWest] }]
+    ]));
+    assert.equal(relative.lockedAimTarget, target);
+    assert.equal(absolute.vx, 0);
+    assert.ok(absolute.vy < 0);
+    assert.ok(Math.abs(relative.vx - absolute.vy) < 1e-9);
+    assert.ok(Math.abs(relative.vy) < 1e-9);
+});
+
+test('co-op deduplicates queued presses within one simulation update', t => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    const { game } = simulation;
+    const pilot = game.getHumanPlayer();
+    pilot.spawnImmunityTimer = 0;
+    pilot.missileLevel = pilot.missileAmmo = 1;
+    const ability = t.mock.method(game, 'activateUtilityIntent', () => {});
+    const missile = t.mock.method(game, 'handleMissileFire');
+    const primary = t.mock.method(game, 'handleFire');
+    const presses = ['ability:Space', 'ability:Space', 'ability:KeyQ', 'ability:KeyQ', 'missile', 'missile',
+        'fire-press', 'fire-press'].map(value => ({ value }));
+    simulation.step(dt, new Map([[1, { aim: 0, actions: presses, fire: true }]]));
+    assert.deepEqual(ability.mock.calls.map(call => call.arguments), [[pilot, 'Space'], [pilot, 'KeyQ']]);
+    assert.equal(missile.mock.callCount(), 1);
+    assert.equal(primary.mock.callCount(), 1);
+    simulation.step(dt, new Map([[1, { aim: 0, actions: [{ value: 'ability:Space' }] }]]));
+    assert.equal(ability.mock.callCount(), 3, 'a distinct later press still dispatches');
 });
 
 test('co-op draw poses smooth remote motion and preview local aim without changing snapshots', () => {

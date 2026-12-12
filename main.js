@@ -9,14 +9,19 @@ const browserContextMenuSelector = [
     '[role="textbox"]',
     '[data-allow-browser-context-menu]'
 ].join(', ');
+const gameInputSurfaceSelector = [
+    'canvas', '#game-container', '#menu-overlay', '#pause-menu', '#quit-confirmation',
+    '#adventure-shop-menu', '#arcade-game-over', '#victory-screen', '#victory-continue-confirmation', '#coop-flight'
+].join(', ');
 
-document.addEventListener('contextmenu', event => {
+function preventGameBrowserGesture(event) {
     const target = event.target;
-    if (target instanceof Element && target.closest(browserContextMenuSelector)) return;
-    event.preventDefault();
-}, { capture: true });
+    if (target instanceof Element && target.closest(gameInputSurfaceSelector)
+        && !target.closest(browserContextMenuSelector) && !target.isContentEditable) event.preventDefault();
+}
 
-document.addEventListener('dragstart', event => event.preventDefault(), { capture: true });
+document.addEventListener('contextmenu', preventGameBrowserGesture, { capture: true });
+document.addEventListener('dragstart', preventGameBrowserGesture, { capture: true });
 
 // Aggressive suppression for extension-related noise in the console
 const SILENCED_PATTERNS = ['MetaMask', 'inpage.js', 'chrome-extension'];

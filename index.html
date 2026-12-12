@@ -392,45 +392,6 @@
       #arcade-game-over dd { margin: 0; color: #00ffff; }
       #arcade-game-over.hidden { display: none; }
 
-      .gamepad-toggle-label {
-        width: min(360px, 100%);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 20px;
-        margin: 0 auto;
-        padding: 1rem 1.25rem;
-        border: 2px solid #00ffff;
-        color: #00ffff;
-        box-sizing: border-box;
-        font-size: 1.1rem;
-      }
-      .gamepad-toggle-label:hover,
-      .gamepad-toggle-label:focus-within {
-        background: rgba(0, 255, 255, 0.12);
-        box-shadow: 0 0 15px #00ffff;
-      }
-      .gamepad-toggle-checkbox {
-        width: 28px;
-        height: 28px;
-        margin: 0;
-        accent-color: #00ffff;
-      }
-      .control-mode-button {
-        box-sizing: border-box;
-        width: 170px;
-        min-width: 170px;
-        height: 60px;
-        padding: 1rem;
-        white-space: nowrap;
-      }
-      .control-change-notice {
-        margin: 0.75rem 0 0;
-        color: #888;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.75rem;
-        text-align: center;
-      }
       .arena-options-panel {
         width: min(1120px, calc(100% - 2rem));
         max-height: calc(100vh - 2rem);
@@ -581,13 +542,6 @@
         margin: -0.25rem 0 0;
         color: #00ffff;
         font-size: 1rem;
-        text-align: center;
-      }
-      .arena-controls-summary {
-        margin: -0.25rem 0;
-        color: #888;
-        font-family: 'Inter', sans-serif;
-        font-size: 0.75rem;
         text-align: center;
       }
       .arena-secondary-button {
@@ -747,16 +701,8 @@
             </div>
           </div>
           <div class="options-group">
-            <h2>CONTROLS</h2>
-            <label class="gamepad-toggle-label" for="main-gamepad-enabled">
-              <span>ENABLE GAMEPAD</span>
-              <input class="gamepad-toggle-checkbox" id="main-gamepad-enabled" type="checkbox" aria-checked="false" />
-            </label>
-            <p class="control-change-notice">Gamepad use can only be changed from the main menu</p>
-          </div>
-          <div class="options-group">
-            <h2>WASD MOVEMENT</h2>
-            <div class="options-button-row" role="group" aria-label="WASD movement axes">
+            <h2>MOVEMENT AXES</h2>
+            <div class="options-button-row" role="group" aria-label="Movement axes">
               <button class="count-btn movement-axis-btn" data-movement-axis="RELATIVE" aria-pressed="false">NEWTONIAN</button>
               <button class="count-btn movement-axis-btn selected" data-movement-axis="ABSOLUTE" aria-pressed="true">ABSOLUTE</button>
             </div>
@@ -847,16 +793,6 @@
           <button class="count-btn bot-count-btn" data-bot-count="7">7</button>
         </div>
         <h2 id="arena-bot-label" class="arena-bot-label">SELECT NUMBER OF ENEMY BOTS IN THE ARENA</h2>
-
-        <!-- Control selection is automatic; hidden buttons preserve the existing input logic. -->
-        <div id="controls-selection" class="arena-controls-summary">
-          <span id="gamepad-status">Controls auto-detected</span>
-          <div hidden>
-            <button id="p1-keyboard-btn" class="control-mode-button">KEYBOARD</button>
-            <button id="p1-gamepad-btn" class="control-mode-button">GAMEPAD</button>
-            <div id="p2-control-line"></div>
-          </div>
-        </div>
 
         <div id="transformation-setting" class="hidden"></div>
 

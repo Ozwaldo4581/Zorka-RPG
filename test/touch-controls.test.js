@@ -82,7 +82,7 @@ test('independent left and right pointers produce movement and aim/fire intents'
 test('right drag threshold takes manual aim authority while a stationary hold does not fire', () => {
     const { game } = createTouchGame();
     const player = game.players[0];
-    player.beginAimLock({ x: 10, y: 10, radius: 1 });
+    player.beginAimLock({ x: 10, y: 10, radius: 1 }, 'touch');
     game.touch.persistentLock = true;
     game.handleTouchPointerDown(touchEvent(7, 3010, 220, 100));
     game.handleTouchPointerMove(touchEvent(7, 3010 + TOUCH_AIM_DRAG_THRESHOLD - 1, 220, 150));
@@ -186,4 +186,24 @@ test('Player consumes normalized touch movement, aim, and held-fire intent', () 
     assert.equal(player.rotation, Math.PI);
     assert.equal(player.shouldFire, true);
     assert.equal(player.aimLockActive, false);
+});
+
+test('resolved touch keeps thrust ship-relative and applies drag aim after choosing thrust', () => {
+    const player = new Player(100, 100);
+    const update = () => player.update(0.01, {
+        pilotIntent: { axes: 'ABSOLUTE', strafe: 1, touch: true, aim: -Math.PI / 2, touchAim: Math.PI / 2 },
+        worldRules: { wrap: false },
+        isAimTargetValid: () => true
+    });
+    update();
+    assert.ok(player.vx > 0);
+    assert.ok(Math.abs(player.vy) < 1e-10);
+    assert.equal(player.rotation, Math.PI);
+
+    player.vx = 0;
+    player.beginAimLock({ x: player.x + 100, y: player.y }, 'mouse');
+    update();
+    assert.ok(Math.abs(player.vx) < 1e-10);
+    assert.ok(player.vy > 0);
+    assert.equal(player.rotation, Math.PI / 2);
 });

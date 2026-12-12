@@ -1,9 +1,10 @@
 import { createCoopShipMotion } from './ship-motion.js';
-import { DESIGN_WIDTH, DESIGN_HEIGHT } from '../world_config.js';
+import {
+    createPilotInput, getLockTrigger, KEYBOARD_PILOT_ACTIONS, LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD
+} from '../pilot-input.js';
 import { startAdventureView, applyAdventureView, playAdventureEvent } from './presentation.js';
 import { unpackAdventureSnapshot } from './snapshot-codec.js';
-import { DEFAULT_GAMEPLAY_ZOOM } from '../camera.js';
-import { VERSION } from './protocol.js';
+import { INPUT_TIMEOUT_MS, VERSION } from './protocol.js';
 
 const reasons = {
     'invalid-code': 'That room code is invalid.',
@@ -12,6 +13,231 @@ const reasons = {
     'host-not-ready': 'The host must claim the first seat.',
     'resume-expired': 'Your seat expired. Submit the code again to join as a fresh pilot.'
 };
+
+const flightKeys = new Set([
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Tab', 'Digit1', ...Object.keys(KEYBOARD_PILOT_ACTIONS)
+]);
+
+export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, previewAim) {
+    const { canvas } = game;
+    const input = createPilotInput();
+    const keys = new Set();
+    let lockEvents = [];
+    const shopActions = [];
+    let mousePoint;
+    let mouseFire = false;
+    let mouseLockHeld = false;
+    let movementPointer;
+    let aimPointer;
+    let active = false;
+    let ltArmed = true;
+    let ltReleasePending = false;
+    let lastSentAt;
+
+    function isInputStale() {
+        return lastSentAt !== undefined && performance.now() - lastSentAt >= INPUT_TIMEOUT_MS;
+    }
+
+    function canFly() {
+        const pilot = game.players[0];
+        return transport.ready() && pilot && !pilot.isDead && !pilot.isEliminated
+            && !game.isShopMenuOpen && !game.isPauseMenuOpen && !game.optionsOpenedFromPause && !game.activeModal
+            && document.hasFocus() && !document.hidden && !isInputStale();
+    }
+
+    function hasFlightFocus() {
+        return canFly() && document.activeElement === canvas;
+    }
+
+    function aimAt(event) {
+        const point = game.getDesignPoint(event);
+        const world = game.camera.screenToWorld(point.x, point.y);
+        const pilot = game.players[0];
+        const x = world.x - pilot.x;
+        const y = world.y - pilot.y;
+        return { x, y, heading: Math.atan2(y, x), distance: Math.min(4096, Math.hypot(x, y)) };
+    }
+
+    function releaseLock(press, release) {
+        const pending = lockEvents.findIndex(({ action }) => action === press);
+        if (pending >= 0) lockEvents.splice(pending, 1);
+        else lockEvents.push({ action: release });
+    }
+
+    function clearControllerEdges() {
+        lockEvents = lockEvents.filter(({ action }) => action !== 'lt-press' && action !== 'lt-release');
+        lockEvents.push({ action: 'controller-lost' });
+        ltArmed = ltReleasePending = false;
+    }
+
+    function clearLocalInput(notify) {
+        active = false;
+        keys.clear();
+        mouseFire = mouseLockHeld = false;
+        mousePoint = undefined;
+        for (const pointer of [movementPointer, aimPointer]) {
+            if (pointer && canvas.hasPointerCapture?.(pointer.id)) canvas.releasePointerCapture(pointer.id);
+        }
+        movementPointer = aimPointer = undefined;
+        input.reset();
+        ltArmed = ltReleasePending = false;
+        lockEvents.length = 0;
+        if (notify) lockEvents.push({ action: 'reset' });
+        previewAim(null);
+    }
+
+    function poll(enabled = hasFlightFocus(), disconnectedPad) {
+        if (!transport.ready()) return;
+        if (!enabled && active) clearLocalInput(true);
+        active = enabled;
+        lastSentAt ??= performance.now();
+
+        let pad = game.getAssignedGamepad(game.players[0], game.getGamepads());
+        if (disconnectedPad) {
+            if (pad?.index === disconnectedPad.index && pad.id === disconnectedPad.id) pad = null;
+            clearControllerEdges();
+        }
+        const touchAim = aimPointer && aimAt(aimPointer);
+        const intent = input.sample({
+            keys, mouseFire, pad, enabled,
+            mouseAim: mousePoint ? aimAt(mousePoint).heading : null,
+            touch: {
+                movementActive: Boolean(movementPointer), moveX: movementPointer?.moveX, moveY: movementPointer?.moveY,
+                aimActive: Boolean(touchAim), aimX: touchAim?.x, aimY: touchAim?.y, fireHeld: Boolean(aimPointer)
+            }
+        });
+
+        // Record lock edges before sending the latest held state. Mouse events
+        // already collected in this poll precede the newly observed LT edge.
+        if (intent.controllerLost) clearControllerEdges();
+        const trigger = getLockTrigger(pad);
+        if (pad && trigger <= LT_RELEASE_THRESHOLD && !ltArmed) {
+            ltArmed = true;
+            ltReleasePending = true;
+        }
+        if (enabled && ltReleasePending) {
+            releaseLock('lt-press', 'lt-release');
+            ltReleasePending = false;
+        }
+        if (ltArmed && intent.trigger >= LT_ACQUIRE_THRESHOLD) {
+            ltArmed = false;
+            lockEvents.push({ action: 'lt-press', lockAim: intent.controllerAim });
+        }
+
+        previewAim(enabled && !touchAim && intent.aimSource === 'mouse' ? intent.aim : null);
+        if (!transport.writable()) return;
+        const { fire, forward, strafe, magnet, hook, touch, controller, controllerAim, cancelBrake } = intent;
+        const state = {
+            aim: intent.touchAim ?? intent.aim, fire, forward, strafe, magnet, hook, touch, trigger,
+            controller, controllerAim, cancelBrake,
+            distance: 0, axes: game.movementAxisMode, shopOpen: game.isShopMenuOpen
+        };
+        const actions = [...lockEvents, ...input.takeActions().map(action => ({ action })), ...shopActions];
+        if (actions.length) {
+            for (const action of actions) transport.send({ ...state, ...action });
+        } else transport.send(state);
+        lockEvents.length = shopActions.length = 0;
+        lastSentAt = performance.now();
+    }
+
+    function reset(notify = true) {
+        clearLocalInput(notify && transport.ready());
+        if (notify && transport.ready()) poll(false);
+        else {
+            shopActions.length = 0;
+            lastSentAt = undefined;
+        }
+    }
+
+    canvas.addEventListener('keydown', event => {
+        if (!hasFlightFocus() || !flightKeys.has(event.code)) return;
+        event.preventDefault();
+        if (event.repeat || keys.has(event.code)) return;
+        if (event.code === 'Space' && game.openAdventureShop()) return;
+        keys.add(event.code);
+        const action = KEYBOARD_PILOT_ACTIONS[event.code];
+        if (action) input.queue(action);
+    });
+    window.addEventListener('keyup', event => keys.delete(event.code));
+    canvas.addEventListener('pointermove', event => {
+        if (!hasFlightFocus()) return;
+        if (event.pointerType === 'touch') {
+            if (movementPointer?.id === event.pointerId) {
+                const move = normalizeTouchJoystick(event.clientX - movementPointer.clientX,
+                    event.clientY - movementPointer.clientY);
+                movementPointer.moveX = move.x;
+                movementPointer.moveY = move.y;
+            } else if (aimPointer?.id === event.pointerId) {
+                aimPointer.clientX = event.clientX;
+                aimPointer.clientY = event.clientY;
+            }
+            return;
+        }
+        if (event.pointerType === 'mouse' && input.moveMouse(event.clientX, event.clientY)) {
+            mousePoint = { clientX: event.clientX, clientY: event.clientY };
+            if (!aimPointer) previewAim(aimAt(mousePoint).heading);
+        }
+    });
+    canvas.addEventListener('mousedown', event => {
+        if (!canFly() || event.sourceCapabilities?.firesTouchEvents) return;
+        canvas.focus();
+        if (event.button === 0 && !mouseFire) {
+            mouseFire = true;
+            input.queue('fire-press');
+        }
+        if (event.button === 2 && !mouseLockHeld) {
+            mouseLockHeld = true;
+            const { heading, distance } = aimAt(event);
+            lockEvents.push({ action: 'lock', lockAim: heading, distance });
+        }
+    });
+    window.addEventListener('mouseup', event => {
+        if (event.sourceCapabilities?.firesTouchEvents) return;
+        if (event.button === 0) mouseFire = false;
+        if (event.button === 2 && mouseLockHeld) {
+            mouseLockHeld = false;
+            releaseLock('lock', 'unlock');
+        }
+    });
+    canvas.addEventListener('pointerdown', event => {
+        if (!canFly() || event.pointerType !== 'touch') return;
+        canvas.focus();
+        const point = { id: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+        if (event.offsetX < canvas.clientWidth / 2 && !movementPointer) {
+            movementPointer = { ...point, moveX: 0, moveY: 0 };
+        } else if (event.button === 0 && !aimPointer) {
+            aimPointer = point;
+            input.queue('fire-press');
+        } else return;
+        canvas.setPointerCapture(event.pointerId);
+    });
+    function finishTouch(event) {
+        if (event.pointerType !== 'touch') return;
+        if (movementPointer?.id === event.pointerId) movementPointer = undefined;
+        if (aimPointer?.id === event.pointerId) aimPointer = undefined;
+    }
+    canvas.addEventListener('pointerup', finishTouch);
+    canvas.addEventListener('pointercancel', finishTouch);
+    function suspend() {
+        if (transport.ready()) reset();
+    }
+    canvas.addEventListener('blur', suspend);
+    window.addEventListener('blur', suspend);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
+    window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
+        if (transport.ready() && input.disconnect(gamepad)) poll(hasFlightFocus(), gamepad);
+    });
+
+    return {
+        poll,
+        reset,
+        shopAction(action) {
+            if (!transport.ready()) return;
+            shopActions.push({ action });
+            poll(false);
+        }
+    };
+}
 
 export function bindCoopMenu(game, normalizeTouchJoystick) {
     const main = document.getElementById('main-menu');
@@ -23,7 +249,6 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     const status = document.getElementById('coop-status');
     const panel = document.getElementById('coop-flight');
     const canvas = game.canvas;
-    const keys = new Set();
     const credentials = new Map();
     let socket;
     let frame;
@@ -32,14 +257,15 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
     let tick = -1;
     let lastEvent = 0;
     let sequence = 0;
-    let aim = 0;
-    let distance = 0;
-    let fire = false;
-    const actions = [];
-    let heldButtons = [];
-    let movementPointer;
-    let touchMovement = [0, 0];
     let lastStatus;
+    const flight = bindCoopFlightInput(game, normalizeTouchJoystick, {
+        ready: () => Boolean(frame && socket?.readyState === WebSocket.OPEN),
+        writable: () => socket.bufferedAmount <= 8192,
+        send: input => socket.send(JSON.stringify({ type: 'input', seq: sequence++, ...input }))
+    }, aim => {
+        if (Number.isFinite(aim)) shipMotion?.previewAim(game.players[0], aim);
+        else shipMotion?.clearAim();
+    });
 
     function readCredential(room) {
         try {
@@ -62,6 +288,8 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
 
     function showJoin(message = '') {
         socket = null;
+        frame = null;
+        flight.reset(false);
         if (game.coopViewActive) {
             game.coopViewActive = false;
             game.coopShipPose = undefined;
@@ -77,49 +305,10 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         overlay.classList.remove('hidden');
         menu.classList.remove('hidden');
         panel.hidden = true;
-        frame = null;
-        keys.clear();
-        fire = false;
-        actions.length = 0;
-        movementPointer = undefined;
         code.focus();
     }
 
-    function sendInput() {
-        if (!frame || socket?.readyState !== WebSocket.OPEN) return;
-        if (socket.bufferedAmount > 8192) return;
-        const focused = !game.isShopMenuOpen && document.activeElement === canvas && document.hasFocus() && !document.hidden;
-        const pad = game.p1ControlMode === 'GAMEPAD' ? Array.from(game.getGamepads()).find(Boolean) : null;
-        const buttons = pad?.buttons.map(button => button.pressed) || [];
-        for (const [index, action] of [[2, 'missile'], [1, 'ability:Space'], [4, 'ability:KeyQ'],
-            [12, 'ability:Digit2'], [14, 'ability:Digit3'], [15, 'ability:Digit4']]) {
-            if (focused && buttons[index] && !heldButtons[index]) actions.push(action);
-        }
-        heldButtons = buttons;
-        const [leftX, leftY, rightX, rightY] = pad?.axes || [0, 0, 0, 0];
-        if (focused && (Math.abs(rightX) > 0.15 || Math.abs(rightY) > 0.15)) aim = Math.atan2(rightY, rightX);
-        const stickActive = Math.abs(leftX) > 0.15 || Math.abs(leftY) > 0.15;
-        do {
-            socket.send(JSON.stringify({
-                type: 'input', seq: sequence++, aim, distance, action: actions.shift(),
-                shopOpen: game.isShopMenuOpen,
-                fire: focused && (pad ? Boolean(buttons[7]) : fire),
-                forward: !focused ? 0 : pad ? (stickActive ? leftY : 0)
-                    : movementPointer ? touchMovement[1] : Number(keys.has('KeyS')) - Number(keys.has('KeyW')),
-                strafe: !focused ? 0 : pad ? (stickActive ? leftX : 0)
-                    : movementPointer ? touchMovement[0] : Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-                trigger: focused ? pad?.buttons[6]?.value || 0 : 0,
-                controller: focused && Boolean(pad), touch: focused && Boolean(movementPointer),
-                axes: game.movementAxisMode, magnet: focused && (keys.has('Tab') || Boolean(buttons[5])),
-                hook: focused && (keys.has('Digit1') || Boolean(buttons[3]))
-            }));
-        } while (actions.length);
-    }
-
-    game.sendCoopShopAction = action => {
-        actions.push(action);
-        sendInput();
-    };
+    game.sendCoopShopAction = flight.shopAction;
 
     document.getElementById('btn-coop-open').addEventListener('click', () => showJoin());
     document.getElementById('btn-coop-back').addEventListener('click', () => {
@@ -197,6 +386,7 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
                 shipMotion.updateProjectiles(previousProjectiles, game.projectiles, now - lastSnapshotAt, now);
                 lastSnapshotAt = now;
                 if (pilot) {
+                    if (previousShips[0] && Boolean(previousShips[0].isDead) !== Boolean(pilot.isDead)) flight.reset();
                     for (const event of frame.events) {
                         if (event.sequence <= lastEvent) continue;
                         playAdventureEvent(game, event, pilot);
@@ -213,97 +403,5 @@ export function bindCoopMenu(game, normalizeTouchJoystick) {
         });
     });
 
-    canvas.addEventListener('keydown', event => {
-        if (!frame || game.isShopMenuOpen) return;
-        if (event.code === 'Space' && !event.repeat && game.openAdventureShop()) {
-            event.preventDefault();
-            return;
-        }
-        if (['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyE', 'KeyQ', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
-            event.preventDefault();
-            keys.add(event.code);
-            if (!event.repeat && event.code === 'KeyR') actions.push('reload');
-            if (!event.repeat && event.code === 'KeyE') actions.push('missile');
-            if (!event.repeat && ['Space', 'KeyQ', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
-                actions.push(`ability:${event.code}`);
-            }
-            sendInput();
-        }
-    });
-    canvas.addEventListener('keyup', event => {
-        keys.delete(event.code);
-        sendInput();
-    });
-    canvas.addEventListener('pointermove', event => {
-        if (!frame) return;
-        if (movementPointer?.id === event.pointerId) {
-            const movement = normalizeTouchJoystick(event.clientX - movementPointer.x,
-                event.clientY - movementPointer.y);
-            touchMovement = [movement.x, movement.y];
-            return;
-        }
-        const point = game.getDesignPoint(event);
-        const x = point.x - DESIGN_WIDTH / 2;
-        const y = point.y - DESIGN_HEIGHT / 2;
-        // Keep sending the pointer heading so the host can use it when the lock clears.
-        aim = Math.atan2(y, x);
-        if (event.pointerType === 'mouse' && game.p1ControlMode === 'KEYBOARD'
-            && document.activeElement === canvas && document.hasFocus()) {
-            shipMotion.previewAim(game.players[0], aim);
-        }
-        distance = Math.hypot(x, y) / DEFAULT_GAMEPLAY_ZOOM;
-    });
-    canvas.addEventListener('mousedown', event => {
-        if (!frame || game.isShopMenuOpen || event.sourceCapabilities?.firesTouchEvents) return;
-        canvas.focus();
-        if (event.button === 0) {
-            fire = true;
-            actions.push('fire-press');
-        }
-        if (event.button === 2) actions.push('lock');
-        sendInput();
-    });
-    window.addEventListener('mouseup', event => {
-        if (!frame || event.sourceCapabilities?.firesTouchEvents) return;
-        if (event.button === 0) fire = false;
-        if (event.button === 2) actions.push('unlock');
-        sendInput();
-    });
-    canvas.addEventListener('pointerdown', event => {
-        if (!frame || game.isShopMenuOpen || event.pointerType !== 'touch') return;
-        canvas.focus();
-        canvas.setPointerCapture(event.pointerId);
-        if (event.offsetX < canvas.clientWidth / 2 && !movementPointer) {
-            movementPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
-            touchMovement = [0, 0];
-            return;
-        }
-        if (event.button === 0) {
-            fire = true;
-            actions.push('fire-press');
-        }
-        sendInput();
-    });
-    canvas.addEventListener('pointerup', event => {
-        if (!frame || event.pointerType !== 'touch') return;
-        if (movementPointer?.id === event.pointerId) {
-            movementPointer = undefined;
-        } else if (event.button === 0) fire = false;
-        sendInput();
-    });
-    function clear() {
-        if (!frame) return;
-        shipMotion?.clearAim();
-        keys.clear();
-        fire = false;
-        actions.length = 0;
-        actions.push('unlock');
-        movementPointer = undefined;
-        sendInput();
-    }
-    canvas.addEventListener('blur', clear);
-    canvas.addEventListener('pointercancel', clear);
-    window.addEventListener('blur', clear);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
-    setInterval(sendInput, 33);
+    setInterval(flight.poll, 33);
 }
