@@ -73,6 +73,7 @@ export function createCoopSimulation({ now } = {}) {
             game.players.splice(game.players.indexOf(pilot), 1);
             activePilots.delete(id);
             game.coopCameras.delete(pilot);
+            game.clearNonhostileOrdinaryNPCTargets();
         },
         snapshot(id, afterEvent = 0) {
             const pilot = activePilots.get(id);

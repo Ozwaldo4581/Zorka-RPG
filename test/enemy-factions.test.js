@@ -13,20 +13,26 @@ const roomId = 'experimental-room-2';
 function combatFixture() {
     const game = new Game(null, { headless: true });
     game.gameState = GAME_MODE.EXPERIMENTAL;
-    const pilot = new Player(0, 100, 1, cyan);
-    const friendly = new Player(100, 100, 3, cyan);
-    const enemy = new Player(240, 100, 4, yellow);
-    for (const npc of [friendly, enemy]) {
+    game.initializeExperimentalRooms();
+    const { bounds } = game.getExperimentalRoom(roomId);
+    const x = (bounds.left + bounds.right) / 2;
+    const y = (bounds.top + bounds.bottom) / 2;
+    const pilot = new Player(x, y, 1, cyan);
+    const friendly = new Player(x + 100, y, 3, cyan);
+    const enemy = new Player(x + 240, y, 4, yellow);
+    const rival = new Player(x + 480, y + 500, 5, magenta);
+    for (const npc of [friendly, enemy, rival]) {
         npc.isNPC = true;
         npc.isOrdinaryExperimentalNPC = true;
         npc.aggressionLevel = 3;
     }
-    game.players.push(pilot, friendly, enemy);
+    game.players.push(pilot, friendly, enemy, rival);
     for (const ship of game.players) {
         Object.assign(ship, { roomId, spawnImmunityTimer: 0 });
         ship.configureShields(3, 6);
+        game.indexExperimentalEntity('players', ship);
     }
-    return { game, pilot, friendly, enemy };
+    return { game, pilot, friendly, enemy, rival };
 }
 
 function ownedProjectile(game, owner, position, flags = {}) {
@@ -85,8 +91,8 @@ test('ordinary replacements use the same color policy and a friendly ship occupi
 
 test('NPC targeting, pointer and controller locks, missiles, and Beam Hook agree on faction eligibility', () => {
     const { game, pilot, friendly, enemy } = combatFixture();
-    enemy.x = 600;
-    assert.equal(game.findAimLockTargetAt(pilot, friendly.x, friendly.y), null);
+    enemy.x = friendly.x + 500;
+    assert.equal(game.findAimLockTargetAt(pilot, friendly.x, friendly.y, { camera: { zoom: 1 } }), null);
     assert.equal(game.findControllerAimLockTarget(pilot, { x: 1, y: 0 }), enemy);
     assert.equal(game.isValidAimLockTarget(friendly, pilot), false);
 
@@ -122,26 +128,114 @@ test('NPC targeting, pointer and controller locks, missiles, and Beam Hook agree
     assert.equal(friendly.npcTarget, null);
 });
 
-test('downstream owned damage leaves friendly shields, hull, rewards and feedback intact in both directions', () => {
-    const { game, pilot, friendly } = combatFixture();
+test('ordinary targeting, locks and direct damage follow the pilot’s faction in both directions', () => {
+    const { game, pilot, friendly, enemy, rival } = combatFixture();
+    const secondAlly = Object.assign(new Player(friendly.x, friendly.y + 100, 6, cyan), {
+        roomId, isNPC: true, isOrdinaryExperimentalNPC: true, spawnImmunityTimer: 0
+    });
+    game.players.push(secondAlly);
+    game.indexExperimentalEntity('players', secondAlly);
+    const pairs = [
+        [enemy, rival, false], [pilot, friendly, false], [friendly, secondAlly, false],
+        [enemy, pilot, true], [rival, pilot, true], [friendly, enemy, true], [friendly, rival, true]
+    ];
+    for (const [first, second, hostile] of pairs) {
+        for (const [attacker, target] of [[first, second], [second, first]]) {
+            const context = `${attacker.id} → ${target.id}`;
+            assert.equal(game.isHostileTarget(attacker, target), hostile, context);
+            assert.equal(game.isValidAimLockTarget(attacker, target), hostile, context);
+            if (attacker.isNPC) {
+                attacker.npcTarget = target;
+                assert.equal(game.isValidNPCTacticalLockTarget(attacker, target), hostile, context);
+            }
+            const missile = ownedProjectile(game, { owner: target }, target, { isMissile: true });
+            assert.equal(game.isValidAimLockTarget(attacker, missile), hostile, context);
+            game.removeProjectile(missile);
+            assert.equal(game.canDamagePlayerTarget(target, { owner: { owner: attacker } }), hostile, context);
+            target.restoreShieldCharges(3);
+            assert.equal(game.resolvePlayerDamage(target, 1, attacker).shieldsConsumed, Number(hostile), context);
+        }
+    }
+});
+
+test('NPCs clear ineligible targets and locks, and in-flight shots use eligible targets', t => {
+    t.mock.method(Math, 'random', () => 0);
+    const { game, pilot, friendly, enemy, rival } = combatFixture();
+    friendly.x = pilot.x + 850;
+    friendly.npcThinkTimer = 10;
+    enemy.x = pilot.x + 300;
+    rival.x = enemy.x + 175;
+    rival.y = enemy.y + 150;
+    const fire = t.mock.method(game, 'handleFire');
+    const scenarios = [[enemy, rival, pilot], [rival, enemy, friendly]].map(([owner, stale, eligible]) => {
+        Object.assign(owner, { npcTarget: stale, npcThinkTimer: 10, npcTacticalLockTimer: 2 });
+        owner.beginAimLock(stale);
+        const bullet = ownedProjectile(game, owner, owner, { isBallistic: true, vx: 120 });
+        const missile = ownedProjectile(game, owner, { x: owner.x, y: owner.y - 80, roomId }, {
+            isMissile: true, vx: 120, missileTarget: stale
+        });
+        return { owner, eligible, bullet, missile };
+    });
+
+    game.update(1 / 60);
+    assert.equal(fire.mock.callCount(), 0);
+    for (const { owner, eligible, bullet, missile } of scenarios) {
+        assert.equal(owner.npcTarget, null);
+        assert.equal(owner.lockedAimTarget, null);
+        assert.deepEqual([bullet.vx, bullet.vy], [120, 0]);
+        assert.equal(missile.missileTarget, eligible);
+        owner.npcThinkTimer = 0;
+        owner.npcTacticalLockCheckTimer = 0;
+    }
+
+    game.update(1 / 60);
+    for (const { owner, eligible, bullet } of scenarios) {
+        assert.equal(owner.npcTarget, eligible);
+        assert.equal(owner.lockedAimTarget, eligible);
+        assert.notEqual(bullet.vy, 0);
+    }
+    assert.deepEqual(fire.mock.calls.map(call => call.arguments[0]), [enemy.id, rival.id]);
+});
+
+test('nested nonhostile damage leaves shields, hull, rewards and feedback intact in both directions', () => {
+    const { game, pilot, friendly, enemy, rival } = combatFixture();
     const damageEvents = [];
     game.onCoopPresentationEvent = event => damageEvents.push(event);
-    for (const [owner, target] of [[pilot, friendly], [friendly, pilot]]) {
+    for (const [owner, target] of [[pilot, friendly], [friendly, pilot], [enemy, rival], [rival, enemy]]) {
         const health = [target.shieldCharges, target.currentHP];
-        const progression = [owner.totalXP, owner.scrap];
+        const progression = [owner.totalXP, owner.scrap, owner.totalCapsulesGained, owner.score];
         const source = { owner: { owner }, isUtilityEventHorizon: true };
         assert.deepEqual(game.resolvePlayerDamage(target, 100, source), { shieldsConsumed: 0, hpLost: 0, died: false });
         assert.deepEqual([target.shieldCharges, target.currentHP], health);
         target.currentHP = 0;
         game.confirmPlayerDeath(target, source);
         target.currentHP = health[1];
-        assert.deepEqual([owner.totalXP, owner.scrap], progression);
+        assert.deepEqual([owner.totalXP, owner.scrap, owner.totalCapsulesGained, owner.score], progression);
+        assert.ok(game.players.includes(target));
         assert.equal(target.isDead, false);
     }
     assert.deepEqual(damageEvents, []);
     const asteroid = new Asteroid(100, 100, 'medium');
     assert.equal(game.resolvePlayerDamage(friendly, 1, asteroid).shieldsConsumed, 1);
     assert.equal(game.resolvePlayerDamage(pilot, 1, asteroid).shieldsConsumed, 1);
+    assert.equal(game.resolvePlayerDamage(enemy, 1).shieldsConsumed, 1);
+    assert.equal(game.resolvePlayerDamage(rival, 1, asteroid).shieldsConsumed, 1);
+});
+
+test('damage resolution preserves faction and kill credit independently of the attacker’s live targeting', () => {
+    const { game, friendly, enemy, rival } = combatFixture();
+    const progression = friendly.totalXP;
+    const reward = game.getNPCXPReward(enemy);
+    game.unindexExperimentalEntity('players', friendly);
+    friendly.roomId = 'experimental-room-1';
+    game.indexExperimentalEntity('players', friendly);
+    assert.equal(game.isHostileTarget(friendly, enemy), false);
+    assert.equal(game.resolvePlayerDamage(enemy, enemy.shieldCharges + enemy.currentHP, friendly).died, true);
+    assert.equal(game.players.includes(enemy), false);
+    assert.equal(friendly.totalXP, progression + reward);
+    assert.equal(game.getExperimentalEncounterState(roomId).respawnDeadlines.length, 1);
+
+    assert.equal(game.resolvePlayerDamage(rival, 1, { owner: { owner: enemy } }).shieldsConsumed, 0);
 });
 
 test('Black Hole keeps its existing collision behavior around a matching-color ship', () => {
@@ -156,23 +250,45 @@ test('Black Hole keeps its existing collision behavior around a matching-color s
     assert.deepEqual([friendly.shieldCharges, friendly.currentHP], [3, friendly.maxHP]);
 });
 
-test('gun, laser, orb and missile contacts pass a friendly ship and still damage a nearby enemy', () => {
+test('gun, laser, orb and missile shots pass nonhostile ships and damage eligible ships', () => {
     for (const category of ['isBallistic', 'isLaser', 'isOrb', 'isMissile', 'isSkinnyMissile']) {
-        const { game, pilot, friendly, enemy } = combatFixture();
-        const areaDamage = category === 'isOrb' || category === 'isMissile' || category === 'isSkinnyMissile';
-        const shot = ownedProjectile(game, pilot, friendly, { [category]: true, aoeRadius: areaDamage ? 160 : 0 });
-        const health = friendly.currentHP + friendly.shieldCharges;
-        const enemyHealth = enemy.currentHP + enemy.shieldCharges;
-        game.checkCollisions();
-        assert.equal(game.projectiles[0], shot, category);
-        assert.equal(Boolean(shot.hasDetonated), false, category);
-        assert.equal(friendly.currentHP + friendly.shieldCharges, health, category);
-        shot.previousX = shot.x;
-        shot.x = enemy.x;
-        game.checkCollisions();
-        assert.ok(enemy.currentHP + enemy.shieldCharges < enemyHealth, category);
-        assert.equal(friendly.currentHP + friendly.shieldCharges, health, category);
+        for (const ownerName of ['pilot', 'enemy', 'rival']) {
+            const { game, pilot, friendly, enemy, rival } = combatFixture();
+            const [owner, skipped, target] = {
+                pilot: [pilot, friendly, enemy], enemy: [enemy, rival, friendly], rival: [rival, enemy, pilot]
+            }[ownerName];
+            if (owner === rival) friendly.y += 100;
+            const context = `${category}, ${ownerName}`;
+            const areaDamage = category === 'isOrb' || category === 'isMissile' || category === 'isSkinnyMissile';
+            const source = owner === rival ? { owner: { owner } } : owner;
+            const shot = ownedProjectile(game, source, skipped, { [category]: true, aoeRadius: areaDamage ? 300 : 0 });
+            const skippedHealth = skipped.currentHP + skipped.shieldCharges;
+            const targetHealth = target.currentHP + target.shieldCharges;
+            game.checkCollisions();
+            assert.equal(game.projectiles[0], shot, context);
+            assert.equal(Boolean(shot.hasDetonated), false, context);
+            assert.equal(skipped.currentHP + skipped.shieldCharges, skippedHealth, context);
+            Object.assign(shot, { previousX: shot.x, previousY: shot.y, x: target.x, y: target.y });
+            game.checkCollisions();
+            assert.ok(target.currentHP + target.shieldCharges < targetHealth, context);
+            assert.equal(skipped.currentHP + skipped.shieldCharges, skippedHealth, context);
+        }
     }
+});
+
+test('nonhostile ordinary NPC projectiles pass each other and can intercept allied NPC fire', () => {
+    const { game, pilot, friendly, enemy, rival } = combatFixture();
+    const position = { x: pilot.x + 1200, y: pilot.y, roomId };
+    const missile = ownedProjectile(game, enemy, position, { isMissile: true });
+    const gunshot = ownedProjectile(game, rival, position, { isBallistic: true });
+    game.checkCollisions();
+    assert.deepEqual(game.projectiles, [missile, gunshot]);
+
+    const alliedShot = ownedProjectile(game, friendly, position, { isBallistic: true });
+    game.checkCollisions();
+    assert.equal(alliedShot.isRemoved, true);
+    assert.equal(missile.hasDetonated, true);
+    assert.deepEqual(game.projectiles, [gunshot]);
 });
 
 test('chained missile damage retains the chained owner for faction eligibility', () => {
@@ -183,6 +299,19 @@ test('chained missile damage retains the chained owner for faction eligibility',
     assert.equal(chained.hasDetonated, true);
     assert.equal(friendly.shieldCharges, 3 - MISSILE_DAMAGE);
     assert.equal(friendly.currentHP, friendly.maxHP);
+});
+
+test('nonhostile NPC missile blasts chain into an allied NPC’s missile with its own eligibility', () => {
+    for (const category of ['isMissile', 'isSkinnyMissile']) {
+        const { game, friendly, enemy, rival } = combatFixture();
+        const missile = ownedProjectile(game, rival, enemy, { isMissile: true, aoeRadius: 200 });
+        const chained = ownedProjectile(game, friendly, enemy, { [category]: true, aoeRadius: 200 });
+        game.detonateMissile(missile);
+        assert.equal(chained.hasDetonated, true);
+        assert.equal(enemy.shieldCharges, 3 - (category === 'isMissile' ? MISSILE_DAMAGE : chained.damage));
+        assert.equal(enemy.currentHP, enemy.maxHP);
+        assert.equal(friendly.shieldCharges, 3 - MISSILE_DAMAGE);
+    }
 });
 
 test('BBG defenders, recovery Specters and Spraaks receive no human faction protection', () => {
@@ -197,6 +326,7 @@ test('BBG defenders, recovery Specters and Spraaks receive no human faction prot
         special.roomId = roomId;
         special.spawnImmunityTimer = 0;
         game.players.push(special);
+        game.indexExperimentalEntity('players', special);
         assert.equal(game.isOrdinaryExperimentalShip(special), false);
         assert.equal(game.isValidAimLockTarget(pilot, special), true);
         assert.equal(game.canDamagePlayerTarget(pilot, special), true);

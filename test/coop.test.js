@@ -11,8 +11,9 @@ import { createCoopSimulation } from '../coop/simulation.js';
 import { applyAdventureView, playAdventureEvent, startAdventureView } from '../coop/presentation.js';
 import { createCoopShipMotion } from '../coop/ship-motion.js';
 import { createCoopTransport } from '../coop/transport.js';
-import { validInput, VERSION } from '../coop/protocol.js';
+import { RECONNECT_MS, validInput, VERSION } from '../coop/protocol.js';
 import { unpackAdventureSnapshot } from '../coop/snapshot-codec.js';
+import { HUD } from '../ui/hud.js';
 import { ADVENTURE_SHOP, EXPERIMENTAL_SHORTCUT_ID } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
@@ -257,7 +258,10 @@ test('co-op shop validates all purchases while simulation and the other pilot ke
     assert.equal(session.snapshot(1).shopAvailable, true);
     assert.equal(session.snapshot(2).shopAvailable, false);
 
-    const purchaseActions = ['weapon:Antigun', 'select:Antigun', 'utility:Boost', 'modify:shield'].map(value => ({ value }));
+    const obsoleteBrakePurchase = 'utility:Emergency Break';
+    assert.equal(validInput({ ...neutralInput, action: obsoleteBrakePurchase, shopOpen: true }), true);
+    const purchaseActions = [obsoleteBrakePurchase, 'weapon:Antigun', 'select:Antigun', 'utility:Boost', 'modify:shield']
+        .map(value => ({ value }));
     session.step(dt, new Map([
         [1, { shopOpen: true, forward: -1, fire: true, aim: 1, axes: 'ABSOLUTE',
             actions: [...purchaseActions, { value: 'ability:Space' }, { value: 'fire-press' }] }],
@@ -265,6 +269,7 @@ test('co-op shop validates all purchases while simulation and the other pilot ke
     ]));
     assert.deepEqual([buyer.scrap, buyer.equippedPrimaryGun, buyer.ownsUtility('Boost'), buyer.shipUpgrades.shield],
         [0, 'Antigun', true, 1]);
+    assert.equal(Boolean(buyer.purchasedUtilities['Emergency Break']), false);
     assert.deepEqual([guest.scrap, guest.equippedPrimaryGun, guest.ownsUtility('Boost'), guest.shipUpgrades.shield],
         [1100, 'Ballistic', false, 0]);
     assert.ok(guest.x > guestX);
@@ -393,6 +398,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
         const enemy = addCombatTarget(game);
         const originalAsteroid = game.asteroids[0];
         const initialX = pilot.x;
+        const initialRounds = pilot.clipRounds;
         pilot.spawnImmunityTimer = 0;
         if (game === solo) {
             pilot.controlMode = 'KEYBOARD';
@@ -408,7 +414,7 @@ test('headless solo and co-op preserve combat rewards and personal respawn timin
             coop.step(dt, new Map([[1, { forward: -1, aim: 0, fire: true, axes: 'RELATIVE' }]]));
         }
         assert.ok(pilot.x > initialX);
-        assert.equal(pilot.clipRounds, 11);
+        assert.equal(pilot.clipRounds, initialRounds - 1);
         assert.ok(pilot.shotTimer > 0);
         movement.push([pilot.x - initialX, pilot.vx, pilot.shotTimer]);
         const shot = game.projectiles.find(projectile => projectile.owner === pilot);
@@ -685,11 +691,115 @@ test('shortcut progress survives death and WebSocket resume, with fresh progress
     assert.equal(resumed.admission.id, guest.admission.id);
     assert.equal(resumed.admission.world.pilot, guest.admission.world.pilot);
     assert.deepEqual(resumed.admission.world.unlockedShortcutIds, [green]);
+    const resumedView = new Game(null, { headless: true });
+    startAdventureView(resumedView);
+    const resumedPilot = applyAdventureView(resumedView, resumed.admission.world);
+    assert.equal(resumedPilot.ownsUtility('Emergency Break'), true);
+    assert.equal(resumedPilot.emergencyBrakeActive, false);
     const fresh = await join();
     assert.deepEqual(fresh.admission.world.unlockedShortcutIds, []);
     simulation.expire(fresh.admission.id);
     assert.deepEqual(simulation.snapshot(guest.admission.id).unlockedShortcutIds, [green]);
     assert.deepEqual(simulation.snapshot(host.admission.id).unlockedShortcutIds, []);
+});
+
+test('ordinary NPC opposition uses all retained co-op colors until a seat expires', { timeout: 5000 }, async t => {
+    const origin = 'http://localhost:5173';
+    const simulation = createCoopSimulation();
+    const { game } = simulation;
+    // Keep the network lifecycle active while holding this combat fixture still.
+    t.mock.method(simulation, 'step', () => {});
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const session = createCoopTransport({ port: 0, origins: new Set([origin]), simulation });
+    t.after(() => session.close());
+    await once(session.server, 'listening');
+    const endpoint = `ws://127.0.0.1:${session.server.address().port}`;
+    async function join(credentials = {}) {
+        const connection = once(session.server, 'connection');
+        const socket = new WebSocket(endpoint, { origin });
+        await once(socket, 'open');
+        const response = once(socket, 'message');
+        socket.send(JSON.stringify({ type: 'join', code: session.roomCode, version: VERSION, ...credentials }));
+        const admission = JSON.parse((await response)[0]);
+        assert.equal(admission.type, 'admitted');
+        return { socket, serverSocket: (await connection)[0], admission };
+    }
+    async function disconnect({ socket, serverSocket }) {
+        const closed = once(serverSocket, 'close');
+        socket.close();
+        await closed;
+    }
+
+    const host = await join({ claim: session.hostClaim });
+    const first = game.getHumanPlayer();
+    const [guestColor, hostColor, hostileColor, otherHostileColor] = PLAYER_COLORS;
+    first.color = hostColor;
+    const ships = [guestColor, hostileColor, otherHostileColor, hostColor].map((color, index) => {
+        const ship = Object.assign(new Player(first.x + 350 + index * 80, first.y, 100 + index, color), {
+            name: `Faction test ship ${index}`, isNPC: true, isOrdinaryExperimentalNPC: true,
+            spawnImmunityTimer: 0, roomId: first.roomId
+        });
+        game.players.push(ship);
+        game.indexExperimentalEntity('players', ship);
+        return ship;
+    });
+    const [guestAlly, hostile, otherHostile, hostAlly] = ships;
+    const assertPair = (one, two, eligible) => {
+        for (const [owner, target] of [[one, two], [two, one]]) {
+            assert.equal(game.isHostileTarget(owner, target), eligible);
+            assert.equal(game.canDamagePlayerTarget(target, { owner }), eligible);
+        }
+    };
+    assertPair(guestAlly, hostile, false);
+    assertPair(hostAlly, hostile, true);
+
+    const guest = await join();
+    const second = game.players.find(player => player.id === -guest.admission.id);
+    assert.equal(second.color, guestColor);
+    assertPair(guestAlly, hostile, true);
+    assertPair(guestAlly, hostAlly, true);
+    assertPair(hostile, otherHostile, false);
+    assertPair(guestAlly, first, true);
+    assertPair(guestAlly, second, false);
+    assertPair(first, second, false);
+
+    guestAlly.npcTarget = hostile;
+    guestAlly.beginAimLock(hostile);
+    guestAlly.npcTacticalLockTimer = 1;
+    guestAlly.shouldFire = true;
+    for (const connection of [host, guest]) {
+        const { players } = simulation.snapshot(connection.admission.id);
+        assert.equal(players.find(ship => ship.name === guestAlly.name).target,
+            players.find(ship => ship.name === hostile.name).id);
+    }
+    placeInArea(game, second, 'experimental-room-2', 4800, 9900);
+    assertPair(guestAlly, hostile, true);
+    second.currentHP = 0;
+    game.confirmPlayerDeath(second);
+    assert.equal(second.isDead, true);
+    assertPair(guestAlly, hostile, true);
+
+    await disconnect(guest);
+    assert.ok(game.players.includes(second));
+    assertPair(guestAlly, hostile, true);
+    const resumed = await join({ resume: guest.admission.resume });
+    assert.equal(resumed.admission.id, guest.admission.id);
+    assertPair(guestAlly, hostile, true);
+    game.respawnPlayer(second);
+    assert.equal(second.isDead, false);
+    assert.equal(second.color, guestColor);
+    assertPair(guestAlly, hostile, true);
+    await disconnect(resumed);
+    now += RECONNECT_MS;
+    await join({ resume: host.admission.resume });
+    assert.equal(game.players.includes(second), false);
+    assertPair(guestAlly, hostile, false);
+    assertPair(hostAlly, hostile, true);
+    assert.equal(guestAlly.npcTarget, null);
+    assert.equal(guestAlly.lockedAimTarget, null);
+    assert.equal(guestAlly.shouldFire, false);
+    assert.deepEqual(ships.map(ship => ship.color), [guestColor, hostileColor, otherHostileColor, hostColor]);
 });
 
 test('allied shots, shared pickup and simultaneous deaths resolve independently', t => {
@@ -793,6 +903,43 @@ test('Adventure presentation hydrates the receiving pilot, locks, status and hos
     assert.equal(frame.events.at(-1).name, 'laser_fire');
     assert.equal(simulation.snapshot(2).events.at(-1).sequence, frame.events.at(-1).sequence);
     assert.equal(view.isInGameplayState(), false);
+});
+
+test('fresh co-op pilots brake through host input and the HUD reflects their active state', () => {
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    const pilot = simulation.game.getHumanPlayer();
+    const view = new Game(null, { headless: true });
+    view.audio = { startGameplayMusic() {}, stopGameplayMusic() {} };
+    startAdventureView(view);
+    const hud = new HUD();
+    const brakeId = 'Emergency Break';
+    const snapshot = () => JSON.parse(JSON.stringify(simulation.snapshot(1)));
+    const assertBrakeHud = (frame, active) => {
+        const displayedPilot = applyAdventureView(view, frame);
+        assert.equal(displayedPilot.ownsUtility(brakeId), true);
+        assert.deepEqual(hud.getUtilityBoxes(displayedPilot).map(box => box.utilityId), [brakeId, 'Scrap Magnet']);
+        assert.equal(hud.getUtilityStatus(displayedPilot, brakeId).active, active);
+    };
+    assertBrakeHud(snapshot(), false);
+    pilot.vx = 250;
+    simulation.step(dt, new Map([[1, { ...neutralInput, actions: [{ value: 'ability:KeyQ' }] }]]));
+    assert.ok(pilot.vx > 0 && pilot.vx < 250);
+    assert.equal(pilot.emergencyBrakeActive, true);
+    for (const purchases of [undefined, {}, { [brakeId]: false }, { [brakeId]: true }]) {
+        const frame = snapshot();
+        const local = frame.players.find(record => record.id === frame.pilot);
+        local.purchasedUtilities = purchases;
+        assertBrakeHud(frame, true);
+    }
+
+    pilot.currentHP = 0;
+    simulation.game.confirmPlayerDeath(pilot);
+    assert.equal(pilot.emergencyBrakeActive, false);
+    assert.equal(hud.getUtilityStatus(applyAdventureView(view, snapshot()), brakeId).active, false);
+    for (let i = 0; i < 122; i++) simulation.step(dt, new Map());
+    assert.equal(pilot.isDead, false);
+    assertBrakeHud(snapshot(), false);
 });
 
 test('co-op mouse and controller pilots face independent host locks and fire from the corrected headings', () => {

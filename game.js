@@ -91,7 +91,6 @@ export const ADVENTURE_WEAPON_CATALOG = Object.freeze([
 ]);
 export const ADVENTURE_UTILITY_CATALOG = Object.freeze([
     Object.freeze({ id: 'Boost', price: 500, input: 'Spacebar' }),
-    Object.freeze({ id: 'Emergency Break', price: 500, input: 'Q' }),
     Object.freeze({ id: 'Beam Hook', price: 1000, input: '1' }),
     Object.freeze({ id: 'Phase Shifter', price: 5000, input: '2' }),
     Object.freeze({ id: "4d Jacob's Ladder", price: 5000, input: '3' }),
@@ -2484,7 +2483,13 @@ export class Game {
         return [...new Set(candidates)];
     }
 
-    isHostileTarget(attacker, candidate) {
+    isHostileTarget(source, target) {
+        const attacker = source?.owner
+            ? Game.prototype.resolveCombatParticipant.call(this, source) || source
+            : source;
+        const candidate = target?.owner
+            ? Game.prototype.resolveCombatParticipant.call(this, target) || target
+            : target;
         if (!attacker || !candidate || attacker === candidate || candidate.isDead || candidate.isEliminated
             || candidate.isTargetable?.() === false) {
             return false;
@@ -2505,19 +2510,36 @@ export class Game {
         if (this.coopPilots?.has(attacker) && this.coopPilots.has(candidate)) return false;
         // Specters are player encounter targets, not participants in NPC faction combat.
         if (attacker.isNPC && candidate.isExperimentalFleeingNPC) return false;
-        if (!attacker.isNPC || !candidate.isNPC) {
-            return !Game.prototype.isFriendlyOrdinaryFactionPair.call(this, attacker, candidate);
-        }
-        return attacker.color !== candidate.color;
+        if (Game.prototype.isFriendlyOrdinaryFactionPair.call(this, attacker, candidate)) return false;
+        return !attacker.isNPC || !candidate.isNPC || attacker.color !== candidate.color;
     }
 
     isFriendlyOrdinaryFactionPair(first, second) {
-        if (this.gameState !== GAME_MODE.EXPERIMENTAL || !first?.color || first.color !== second?.color
-            || first.isNPC === second.isNPC || !(first instanceof Player) || !(second instanceof Player)) {
+        if (this.gameState !== GAME_MODE.EXPERIMENTAL || first === second
+            || !(first instanceof Player) || !(second instanceof Player)) {
             return false;
         }
+        const isOrdinaryShip = ship => Game.prototype.isOrdinaryExperimentalShip.call(this, ship);
+        if (first.isNPC && second.isNPC) {
+            if (!isOrdinaryShip(first) || !isOrdinaryShip(second)) return false;
+            if (first.color === second.color) return true;
+            // Reserved co-op seats remain in players until expiry, including dead and disconnected pilots.
+            return !this.players?.some(pilot => pilot instanceof Player && !pilot.isNPC && pilot.color
+                && (!this.coopPilots || this.coopPilots.has(pilot))
+                && (pilot.color === first.color || pilot.color === second.color));
+        }
+        if (first.isNPC === second.isNPC || !first.color || first.color !== second.color) return false;
         const npc = first.isNPC ? first : second;
-        return Game.prototype.isOrdinaryExperimentalShip.call(this, npc);
+        return isOrdinaryShip(npc);
+    }
+
+    clearNonhostileOrdinaryNPCTargets() {
+        for (const npc of this.players) {
+            if (Game.prototype.isOrdinaryExperimentalShip.call(this, npc)
+                && Game.prototype.isFriendlyOrdinaryFactionPair.call(this, npc, npc.npcTarget)) {
+                npc.clearNPCTarget();
+            }
+        }
     }
 
     hasHumanInExperimentalArea(roomId) {
@@ -4847,7 +4869,8 @@ export class Game {
                 player.color = chooseDifferentPlayerColor(humanColor);
                 player.rollAggression();
             } else {
-                player.color = chooseDifferentPlayerColor(player.color);
+                // A co-op seat keeps its faction color through respawn.
+                if (!this.coopPilots) player.color = chooseDifferentPlayerColor(player.color);
                 player.startExperimentalRespawnPhase(spawn.x, spawn.y);
                 Game.prototype.spawnExperimentalPlayerSpecter.call(this, player);
                 Game.prototype.showExperimentalSectorMessage.call(this, 1);
@@ -5162,8 +5185,7 @@ export class Game {
             player.scrap = 0;
         }
         player.resetAimLockInput();
-        player.scrapMagnetActive = false;
-        player.beamHookTarget = null;
+        player.clearUtilityIntents();
         if (!player.isNPC && player.id === 1 && !this.coopPilots) Game.prototype.resetLockInputs.call(this);
         this.clearAimLocksForTarget(player);
         player.respawnTimer = player.noRespawn ? 0 : 2;

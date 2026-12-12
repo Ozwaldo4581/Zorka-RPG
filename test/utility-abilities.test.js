@@ -6,6 +6,7 @@ import { Projectile } from '../entities/projectile.js';
 import { SpaceDebris } from '../entities/hazards.js';
 import { Camera } from '../camera.js';
 import { Game, GAME_MODE } from '../game.js';
+import { ExperimentalProfileStore } from '../persistence/experimental_profiles.js';
 import { createPilotInput, KEYBOARD_PILOT_ACTIONS } from '../pilot-input.js';
 import { WORLD_WIDTH } from '../world_config.js';
 
@@ -26,8 +27,8 @@ test('Boost triples max speed, restores exact pre-Boost speed, and enforces twel
     assert.equal(player.activateBoost(), true);
 });
 
-test('Emergency Break uses acceleration over time and stops without reversing', () => {
-    const player = own(new Player(0, 0), 'Emergency Break');
+test('innate Emergency Brake uses acceleration over time and stops without reversing', () => {
+    const player = new Player(0, 0);
     player.vx = 1000;
     assert.equal(player.activateEmergencyBrake(), true);
     player.update(0.25, { worldRules: { wrap: false } });
@@ -239,11 +240,46 @@ test('death cleanup resets temporary utility effects but preserves ownership and
     player.purchaseUtility('Phase Shifter');
     player.activateBoost();
     player.activatePhaseShifter();
+    assert.equal(player.activateEmergencyBrake(), true);
+    assert.equal(player.emergencyBrakeActive, true);
     const cooldowns = [player.boostCooldownTimer, player.phaseShifterCooldownTimer];
     player.resetTransientLifeState();
     assert.deepEqual([player.boostTimer, player.phaseShifterTimer, player.emergencyBrakeActive], [0, 0, false]);
     assert.deepEqual([player.boostCooldownTimer, player.phaseShifterCooldownTimer], cooldowns);
     assert.deepEqual([player.ownsUtility('Boost'), player.ownsUtility('Phase Shifter')], [true, true]);
+    assert.equal(player.ownsUtility('Emergency Break'), true);
+});
+
+test('a fresh Adventure profile can brake and keeps the ability through confirmed death and respawn', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const game = new Game(null, { headless: true });
+    game.experimentalProfiles = new ExperimentalProfileStore(null);
+    game.selectedExperimentalProfileSlot = 0;
+    const profile = game.experimentalProfiles.createProfile(0, 'Pilot');
+    game.startExperimentalMode(profile);
+    const player = game.getHumanPlayer();
+    player.vx = 100;
+    game.pilotInput.queue(KEYBOARD_PILOT_ACTIONS.KeyQ);
+    game.update(0.01);
+    assert.equal(player.emergencyBrakeActive, true);
+    assert.ok(player.vx < 100);
+
+    player.spawnImmunityTimer = 0;
+    player.configureShields(0, 6);
+    player.currentHP = 1;
+    assert.equal(game.resolvePlayerDamage(player, 1).died, true);
+    assert.equal(player.emergencyBrakeActive, false);
+    game.respawnPlayer(player);
+    assert.equal(player.isDead, false);
+    assert.equal(player.ownsUtility('Emergency Break'), true);
+    assert.equal(player.emergencyBrakeActive, false);
+
+    player.updateExperimentalRespawnPhase(player.experimentalRespawnPhaseTimer);
+    player.vx = 100;
+    game.pilotInput.queue(KEYBOARD_PILOT_ACTIONS.KeyQ);
+    game.update(0.01);
+    assert.equal(player.emergencyBrakeActive, true);
+    assert.ok(player.vx < 100);
 });
 
 test('Tab is suppressed and held only during gameplay outside editable fields', t => {
@@ -421,7 +457,7 @@ test('X consumes an edge even when missile eligibility changes during Player.upd
 });
 
 test('Xbox X, LB, and B use missile ammo and utility activation on press edges', () => {
-    const player = own(own(new Player(0, 0), 'Emergency Break'), 'Boost');
+    const player = own(new Player(0, 0), 'Boost');
     Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 3, missileAmmo: 3, vx: 100, roomId: 'combat' });
     const game = adventureControllerGame(player);
     const update = pad => {
@@ -452,9 +488,9 @@ test('Xbox X, LB, and B use missile ammo and utility activation on press edges',
     assert.ok(player.boostTimer > 0);
 });
 
-test('menus suppress controller utilities and consume one-shot edges until release', () => {
-    const player = own(own(new Player(0, 0), 'Emergency Break'), 'Boost');
-    Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 1, missileAmmo: 1 });
+test('menus suppress keyboard and controller utilities and consume one-shot edges until release', () => {
+    const player = own(new Player(0, 0), 'Boost');
+    Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 1, missileAmmo: 1, vx: 100 });
     const game = adventureControllerGame(player);
     const update = pad => {
         game.pad = pad;
@@ -463,6 +499,7 @@ test('menus suppress controller utilities and consume one-shot edges until relea
     const pad = xboxPad(0, 1, 2, 4, 5, 12, 13, 14, 15);
     for (const menu of ['isPauseMenuOpen', 'isShopMenuOpen', 'activeModal', 'optionsOpenedFromPause']) {
         game[menu] = true;
+        game.pilotInput.queue(KEYBOARD_PILOT_ACTIONS.KeyQ);
         update(pad);
         game.updateHeldUtilityIntents(player, pad);
         assert.deepEqual([player.missileAmmo, player.boostTimer, player.emergencyBrakeActive, player.scrapMagnetActive],
@@ -539,7 +576,7 @@ test('Adventure combines mouse and controller fire, Scrap Magnet, and Beam Hook 
 });
 
 test('Adventure dispatches a simultaneous keyboard and pad press once per gameplay action', t => {
-    const player = own(new Player(500, 500), 'Emergency Break');
+    const player = new Player(500, 500);
     Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 2, missileAmmo: 2, vx: 100 });
     const game = adventureControllerGame(player);
     const missile = t.mock.method(game, 'handleMissileFire');
@@ -555,6 +592,7 @@ test('Adventure dispatches a simultaneous keyboard and pad press once per gamepl
     assert.equal(missile.mock.callCount(), 1);
     assert.deepEqual(activate.mock.calls.map(call => call.arguments), [[player, 'KeyQ']]);
     assert.equal(player.missileAmmo, 1);
+    assert.equal(player.emergencyBrakeActive, true);
 
     player.missileShotTimer = 0;
     game.update(0.01);
@@ -569,7 +607,7 @@ test('Adventure dispatches a simultaneous keyboard and pad press once per gamepl
 });
 
 test('Adventure keeps the existing Emergency Brake response to stick and keyboard thrust', () => {
-    const player = own(new Player(500, 500), 'Emergency Break');
+    const player = new Player(500, 500);
     player.vx = 100;
     const game = adventureControllerGame(player);
     game.pad = { ...xboxPad(4), axes: [1, 0, 0, 0] };

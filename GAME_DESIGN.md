@@ -14,6 +14,8 @@ Movement has inertia. Absolute thrust uses world axes. Newtonian thrust follows 
 
 Keyboard, mouse and the assigned controller are available together in Adventure. A pilot can fly with the controller and aim with the mouse, or fly with WASD and aim with the right stick. Movement, manual aim and action inputs each follow their own rules so a change of aiming device leaves the rest of the controls available.
 
+Every pilot starts with Emergency Brake. Press **Q** or Xbox **LB** to slow the ship. The Utility Store omits Emergency Brake.
+
 ### Combat is tactical and readable
 
 Danger comes from enemy ships, hazards and lethal asteroid cover. Positioning, shields, HP recovery, owner-specific aim locks, ammunition and reloads should remain understandable. A valid lock turns the ship toward its target as both move. Manual aim resumes when the lock clears. Weapon families have distinct behavior and cadence; firing and reload restrictions must communicate meaningful choices. Feedback should distinguish hits, shield loss, damage, destruction and rewards without obscuring action.
@@ -32,7 +34,7 @@ Adventure spans nine sectors connected by physical hallways. The normal route is
 
 Sector 1 provides the starter asteroid fields and level-one Spraaks. Most Spraaks seek asteroid cover when threatened. A damaging attack makes a defensive Spraak aggressive for the rest of its life and can draw its first retaliation. Some Spraaks are aggressive from the start. Regional Spraaks use sector level.
 
-Sectors 2–8 increase ordinary ship population and level by sector. Hostile ships can approach directly, orbit, strafe, or break away and return. They sometimes use a brief target lock. An ordinary ship that matches a pilot’s color is friendly to that pilot. They cannot lock onto or damage one another. The friendly ship can keep fighting other hostile ships on its own. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby.
+Sectors 2–8 increase ordinary ship population and level by sector. Hostile ships can approach directly, orbit, strafe, or break away and return. They sometimes use a brief target lock. An ordinary ship that matches a pilot’s color is friendly to that pilot. Both are protected from each other’s locks and weapon damage. Ordinary ships hostile to the pilot ignore one another, even if their colors differ. A same-color ally and a hostile ordinary ship can fight each other. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby.
 
 Sector 9 contains the original BBG artwork, cover, and seven fixed level-40 defenders. They keep engaging eligible pilots of any color and can use temporary target locks. All pilots share the same formation. Each defeated defender pays the normal RPG combat rewards. The last defender starts a five-minute cooldown, then the entire formation returns at its original anchors. If a ship overlaps an anchor when restoration is due, the formation returns once the anchor clears. Players can keep exploring and fighting while the cooldown runs.
 
@@ -59,3 +61,5 @@ The developer decides new gameplay goals, major world expansion, progression red
 ## Private Adventure co-op playtest
 
 Up to four allied pilots share one Adventure world and start with fresh session-only progression. Pilots can fly in different sectors while others shop or fight. Weapon attacks cannot hurt allied pilots. Kill credit goes to the credited pilot and each pickup can be collected once. A pilot who dies loses their own Scrap and receives their own respawn and recovery Specter while the shared world continues.
+
+Each pilot’s color determines their own relationship with ordinary ships. Two ordinary ships can fight if at least one participating pilot is friendly with one and hostile to the other. Two ships hostile to every participating pilot ignore each other. Pilots count toward these relationships across sectors, through respawn, and while holding a reserved seat after disconnecting.

@@ -125,8 +125,8 @@ test('gameplay HUD composes selected primary, Utilities, then optional Missile',
 
     const withoutMissile = hud.getBottomHudBoxes(player);
     assert.deepEqual(withoutMissile.map(box => box.weaponId || box.utilityId),
-        ['Laser', 'Boost', 'Scrap Magnet', 'Phase Shifter']);
-    assert.deepEqual(withoutMissile.map(box => box.type), ['primary', 'utility', 'utility', 'utility']);
+        ['Laser', 'Boost', 'Emergency Break', 'Scrap Magnet', 'Phase Shifter']);
+    assert.deepEqual(withoutMissile.map(box => box.type), ['primary', 'utility', 'utility', 'utility', 'utility']);
     assert.equal(hud.getPrimaryWeaponBoxes(player).length, 1);
     assert.equal(withoutMissile.some(box => box.weaponId === 'Ballistic' || box.weaponId === 'Antigun'), false);
     assert.equal(withoutMissile[0].x < withoutMissile[1].x, true);
@@ -157,14 +157,17 @@ test('primary hit geometry contains only the rendered selected-primary bookend',
     assert.equal(hud.getPrimaryWeaponAt(utility.x + 1, utility.y + 1, [player]), null);
 });
 
-test('Utility Bar hides unpurchased utilities and expands in canonical order', () => {
+test('Utility Bar shows starter abilities and expands in canonical order with purchases', () => {
     const hud = new HUD();
     const player = new Player(0, 0);
-    assert.deepEqual(hud.getUtilityBoxes(player).map(box => box.utilityId), ['Scrap Magnet']);
+    assert.deepEqual(hud.getUtilityBoxes(player).map(box => box.utilityId), ['Emergency Break', 'Scrap Magnet']);
+    const ctx = context();
+    hud.drawUtilityBar(ctx, player, 960, 920);
+    assert.deepEqual(ctx.texts.map(text => text.value), ['Q', 'Emergency Brake', 'Tab', 'Scrap Magnet']);
     player.purchaseUtility('Phase Shifter');
     player.purchaseUtility('Boost');
     assert.deepEqual(hud.getUtilityBoxes(player).map(box => box.utilityId),
-        UTILITY_IDS.filter(id => ['Boost', 'Scrap Magnet', 'Phase Shifter'].includes(id)));
+        ['Boost', 'Emergency Break', 'Scrap Magnet', 'Phase Shifter']);
 });
 
 test('Utility Bar renders ready keys, two-decimal cooldowns, and Player-owned active highlights', () => {

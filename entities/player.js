@@ -71,7 +71,7 @@ export const UTILITY_IDS = Object.freeze([
 ]);
 export const UTILITY_PRESENTATION = Object.freeze({
     Boost: Object.freeze({ label: 'Boost', input: 'Space' }),
-    'Emergency Break': Object.freeze({ label: 'Emergency Break', input: 'Q' }),
+    'Emergency Break': Object.freeze({ label: 'Emergency Brake', input: 'Q' }),
     'Scrap Magnet': Object.freeze({ label: 'Scrap Magnet', input: 'Tab' }),
     'Beam Hook': Object.freeze({ label: 'Beam Hook', input: '1' }),
     'Phase Shifter': Object.freeze({ label: 'Phase Shifter', input: '2' }),
@@ -248,7 +248,8 @@ export class Player {
     }
 
     ownsUtility(utilityId) {
-        return utilityId === 'Scrap Magnet' || this.purchasedUtilities?.[utilityId] === true;
+        return utilityId === 'Emergency Break' || utilityId === 'Scrap Magnet'
+            || this.purchasedUtilities?.[utilityId] === true;
     }
 
     purchaseUtility(utilityId) {
@@ -333,11 +334,15 @@ export class Player {
     resetTemporaryUtilityState() {
         this.boostTimer = 0;
         this.boostRestoreSpeed = null;
+        this.clearUtilityIntents();
+        this.beamHookDistance = 0;
+        this.phaseShifterTimer = 0;
+    }
+
+    clearUtilityIntents() {
         this.emergencyBrakeActive = false;
         this.scrapMagnetActive = false;
         this.beamHookTarget = null;
-        this.beamHookDistance = 0;
-        this.phaseShifterTimer = 0;
     }
 
     configureSpecterLifetime(random = Math.random) {
@@ -1587,6 +1592,12 @@ export class Player {
         return this.updateAimLockFacing(isAimTargetValid, wrap);
     }
 
+    clearNPCTarget() {
+        if (this.lockedAimTarget === this.npcTarget) this.clearAimLock();
+        this.npcTarget = null;
+        this.shouldFire = false;
+    }
+
     updateNPC(dt, others, asteroids, setForce, hazards = [], worldRules = null, isTargetCandidate = null, {
         usesNPCCombatPatterns = false,
         isAimTargetValid = null
@@ -1632,11 +1643,12 @@ export class Player {
                 return;
             }
         }
-        if ((worldRules?.usesRooms && this.npcTarget?.roomId !== this.roomId)
-            || this.npcTarget?.isTargetable?.() === false
-            || this.npcTarget?.isDestroyed
-            || (this.npcTarget instanceof Player && isTargetCandidate && !isTargetCandidate(this.npcTarget))) {
-            this.npcTarget = null;
+        const currentTarget = this.npcTarget;
+        if (currentTarget && ((worldRules?.usesRooms && currentTarget.roomId !== this.roomId)
+            || currentTarget.isTargetable?.() === false
+            || currentTarget.isDestroyed
+            || (currentTarget instanceof Player && isTargetCandidate && !isTargetCandidate(currentTarget)))) {
+            this.clearNPCTarget();
         }
         if (this.isFixedPositionNPC) {
             this.vx = 0;
