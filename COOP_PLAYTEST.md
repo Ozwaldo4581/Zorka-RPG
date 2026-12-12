@@ -2,13 +2,18 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
-Run the same revision on the host and browsers with protocol v7. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+Run the same revision on the host and browsers with protocol v8. Start in the center of Sector 1. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
 
-## Target-lock playtest
+## Mixed input and target-lock playtest
 
-With two pilots, hold right mouse on different eligible targets. Move each pointer away and check that both local and remote ships continue facing their own targets. Strafe and fire while locked. Absolute thrust follows world axes, and Newtonian thrust follows the locked facing. Release right mouse and move the pointer to check unlocked aiming. Reacquire, destroy the target, then reconnect with the same tab to check lock cleanup and seat recovery. On controller, repeat with LT and use the right stick to check manual aim after release.
+1. Leave a controller connected and idle. Fly with WASD, aim and fire with the mouse, then fly with the left stick while aiming with the mouse. Hold WASD while moving the left stick and verify that WASD takes priority until released, including when two held keys cancel.
+2. Fly with WASD while moving the right stick to aim. Keep the stick still and move the mouse to take over. Move the stick again to reclaim aim. Hold left mouse and RT together, release each in turn, and verify firing continues until both are released at the usual weapon cadence.
+3. With two pilots, hold right mouse on different eligible targets. Move each pointer away and check that both local and remote ships continue facing their own targets. Strafe and fire while locked. Set **Movement Axes** in Options before joining. Repeat with Absolute for world axes and Newtonian for thrust relative to locked facing.
+4. On one pilot, request a different lock with LT while right mouse remains held. Check that a miss preserves the mouse lock, and that pointing the right stick at a valid target later can transfer ownership to LT. Release right mouse and check that the LT lock persists. Try the reverse takeover with a fresh right-mouse press, then release LT and check that the mouse lock persists.
+5. Destroy a target while LT is held and check that another target requires releasing and pressing LT again. Disconnect the controller while it owns a lock and check that the same pilot can still fly, aim and fire with keyboard and mouse. The other pilot keeps their own inputs and lock. Reconnect the controller with LT held and check that it must be released before a fresh search starts.
+6. Open and close the shop or move focus away while holding an action, then verify a fresh press works on return. Rejoin from the same tab to check lock cleanup and seat recovery after a connection loss.
 
-The host owns lock acquisition, facing and firing. The local mouse preview resumes with fresh pointer movement when unlocked. The co-op touch controls support movement and firing. Touch hold-to-lock is available in solo Adventure.
+The host owns lock acquisition, facing and firing. A host-confirmed lock controls the displayed facing while locked. The co-op touch controls support movement and firing. Touch hold-to-lock is available in solo Adventure.
 
 ## Enemy behavior and faction playtest
 

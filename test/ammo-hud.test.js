@@ -80,7 +80,7 @@ test('ship ammo follows the equipped primary through firing, reload and weapon s
     assert.equal(draw(0).value, '6/6');
 });
 
-test('M1 follows the equipped primary slot and is suppressed for controller and touch', () => {
+test('M1 follows the equipped primary slot while mouse hints are active', () => {
     const player = new Player(0, 0);
     const hud = new HUD();
     const game = {
@@ -109,8 +109,7 @@ test('M1 follows the equipped primary slot and is suppressed for controller and 
         assert.equal(ctx.fills.filter(fill => fill.color === '#9a9a9a').length, 0);
     }
     player.controlMode = 'GAMEPAD';
-    assert.ok(!draw().texts.some(text => text.value === 'M1'));
-    player.controlMode = 'KEYBOARD';
+    assert.ok(draw().texts.some(text => text.value === 'M1'));
     game.hudPointerType = 'touch';
     assert.ok(!draw().texts.some(text => text.value === 'M1'));
 });

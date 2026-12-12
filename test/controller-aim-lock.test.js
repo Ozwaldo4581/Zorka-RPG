@@ -229,6 +229,77 @@ test('controller disconnect during a search or lock requires LT release before r
     }
 });
 
+test('LT miss, release and disconnect preserve a mouse lock until a fresh successful pull', () => {
+    const { game, player, targetA, targetB, aim } = setupControllerLock();
+    player.beginAimLock(targetB, 'mouse');
+
+    aim(0.65, -1, 0);
+    assert.equal(player.controllerAimLockPhase, 'SEARCHING');
+    assert.equal(player.lockedAimTarget, targetB);
+    aim(0.25, 1, 0);
+    assert.equal(player.lockedAimTarget, targetB);
+    aim(0.65, -1, 0);
+    game.updateControllerAimLock(player, null);
+    assert.equal(player.aimLockSource, 'mouse');
+    aim(1, 1, 0);
+    assert.equal(player.lockedAimTarget, targetB);
+
+    aim(0.25, 1, 0);
+    aim(0.65, -1, 0);
+    aim(0.4, 1, 0);
+    assert.equal(player.aimLockSource, 'controller');
+    assert.equal(player.lockedAimTarget, targetA);
+    assert.equal(player.beginAimLock(null, 'mouse'), false);
+    player.clearAimLock('mouse');
+    assert.equal(player.lockedAimTarget, targetA);
+});
+
+test('successful mouse takeover cancels an older LT search until release', () => {
+    const { player, targetA, targetB, aim } = setupControllerLock();
+    aim(0.65, -1, 0);
+    assert.equal(player.controllerAimLockPhase, 'SEARCHING');
+
+    player.beginAimLock(targetB, 'mouse');
+    assert.equal(player.controllerAimLockPhase, 'AWAITING_RELEASE');
+    player.acquireControllerAimLock(targetA);
+    aim(1, 1, 0);
+    assert.equal(player.lockedAimTarget, targetB);
+    player.clearAimLock('mouse');
+    aim(1, 1, 0);
+    assert.equal(player.lockedAimTarget, null);
+
+    aim(0.25, 1, 0);
+    aim(0.65, 1, 0);
+    player.beginAimLock(targetB, 'mouse');
+    assert.equal(player.controllerAimLockPhase, 'ACQUIRED');
+    aim(1, 1, 0);
+    aim(0.25, 1, 0);
+    assert.equal(player.lockedAimTarget, targetB);
+});
+
+test('source-specific resets preserve a touch lock and lifecycle reset clears all locks', () => {
+    for (const source of ['mouse', 'controller', 'touch']) {
+        const { player, targetA, aim } = setupControllerLock();
+        if (source === 'controller') aim(1, 1, 0);
+        else player.beginAimLock(targetA, source);
+        assert.equal(player.aimLockSource, source);
+
+        if (source === 'touch') {
+            player.clearAimLock('mouse');
+            player.resetControllerAimLock(true);
+            assert.equal(player.lockedAimTarget, targetA);
+        }
+        player.resetAimLockInput();
+        assert.equal(player.lockedAimTarget, null);
+        assert.equal(player.aimLockSource, null);
+        aim(1, 1, 0);
+        assert.equal(player.lockedAimTarget, null);
+        aim(0.25, 1, 0);
+        aim(0.65, 1, 0);
+        assert.equal(player.lockedAimTarget, targetA);
+    }
+});
+
 test('searching and held LT after invalidation preserve Absolute thrust', () => {
     const player = new Player(100, 100);
     const pad = gamepadInput();
@@ -337,12 +408,14 @@ test('Adventure mouse lock tracks both bodies, ignores pointer aim and restores 
     const moveMouse = (x, y) => game.updateMouseAimPosition({ clientX: x, clientY: y });
     const lockAt = (x, y) => {
         moveMouse(x, y);
-        Object.assign(game.mouse, { m2Held: true, m2Pressed: true });
+        game.mouse.m2Held = true;
+        game.mouseLockActions.push({ point: { x: game.mouse.x, y: game.mouse.y } });
         game.update(dt);
     };
     const expectedFacing = () => Math.atan2(asteroid.y - player.y, asteroid.x - player.x) + Math.PI / 2;
     const release = () => {
-        Object.assign(game.mouse, { m2Held: false, m2Released: true });
+        game.mouse.m2Held = false;
+        game.mouseLockActions.push({ point: null });
         game.update(dt);
         assert.equal(player.lockedAimTarget, null);
     };
@@ -385,6 +458,104 @@ test('Adventure mouse lock tracks both bodies, ignores pointer aim and restores 
     game.update(dt);
     assert.equal(player.lockedAimTarget, null);
     assertAngle(player.rotation, Math.PI);
+});
+
+test('Adventure resolves simultaneous RMB and LT locks in input order and preserves the winning source', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const game = new Game(null, { headless: true });
+    game.startExperimentalMode();
+    const player = game.getHumanPlayer();
+    game.scale = 1;
+    const right = new Asteroid(player.x + 400, player.y, 'small');
+    const below = new Asteroid(player.x, player.y + 400, 'small');
+    for (const asteroid of [right, below]) {
+        Object.assign(asteroid, { roomId: player.roomId, vx: 0, vy: 0 });
+        game.asteroids.push(asteroid);
+        game.indexExperimentalEntity('asteroids', asteroid);
+    }
+    game.getAimLockCandidates = () => [right, below].map((entity, stableIndex) => ({
+        entity, stableIndex, tiePriority: 0
+    }));
+    const pad = Object.assign(gamepadInput({ leftY: 0, rightX: 0 }), { index: 0 });
+    let connected = true;
+    game.getGamepads = () => connected ? [pad] : [];
+    const update = () => game.update(1 / 60);
+    const holdMouseAt = (x, y) => {
+        game.mouse.m2Held = true;
+        game.mouseLockActions = [{ point: game.camera.worldToScreen(x, y) }];
+    };
+    const releaseMouse = () => {
+        game.mouse.m2Held = false;
+        game.mouseLockActions = [{ point: null }];
+        update();
+    };
+
+    update();
+    holdMouseAt(below.x, below.y);
+    pad.axes[2] = 1;
+    pad.buttons[6].value = 0.65;
+    update();
+    assert.equal(player.lockedAimTarget, right, 'the polled LT request follows the recorded RMB request');
+    assert.equal(player.aimLockSource, 'controller');
+
+    releaseMouse();
+    assert.equal(player.lockedAimTarget, right);
+    holdMouseAt(player.x, player.y - 400);
+    update();
+    assert.equal(player.lockedAimTarget, right, 'an RMB miss preserves the LT lock');
+    releaseMouse();
+
+    holdMouseAt(below.x, below.y);
+    update();
+    assert.equal(player.lockedAimTarget, below);
+    assert.equal(player.aimLockSource, 'mouse');
+    update();
+    assert.equal(player.lockedAimTarget, below, 'the previously successful LT hold stays spent');
+
+    connected = false;
+    update();
+    assert.equal(player.lockedAimTarget, below);
+    connected = true;
+    update();
+    assert.equal(player.lockedAimTarget, below, 'reconnect with held LT still requires release');
+    releaseMouse();
+    assert.equal(player.lockedAimTarget, null);
+});
+
+test('Adventure hands manual aim back to deliberate stick movement and recomputes stationary mouse aim', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const game = new Game(null, { headless: true });
+    game.startExperimentalMode();
+    const player = game.getHumanPlayer();
+    game.scale = 2;
+    game.canvas = { getBoundingClientRect: () => ({ left: 10, top: 20 }) };
+    const pad = Object.assign(gamepadInput({ leftY: 0, rightX: 0 }), { index: 0 });
+    game.getGamepads = () => [pad];
+    const update = () => game.update(1 / 60);
+
+    update();
+    pad.axes[3] = 1;
+    update();
+    assertAngle(player.rotation, Math.PI);
+
+    const pointer = { clientX: 10 + 1260 * game.scale, clientY: 20 + 540 * game.scale };
+    game.updateMouseAimPosition(pointer);
+    game.pilotInput.moveMouse(pointer.clientX, pointer.clientY);
+    update();
+    assertAngle(player.rotation, Math.PI / 2);
+
+    game.camera.y += 80;
+    const point = game.camera.screenToWorld(game.mouse.x, game.mouse.y);
+    const direction = Math.atan2(point.y - player.y, point.x - player.x);
+    update();
+    assertAngle(player.rotation, direction + Math.PI / 2);
+
+    pad.axes[3] = 0.98;
+    update();
+    assertAngle(player.rotation, Math.PI / 2);
+    pad.axes = [0, 0, -1, 0];
+    update();
+    assertAngle(player.rotation, -Math.PI / 2);
 });
 
 test('Adventure clears removed, expired and out-of-area locks without reacquiring while RMB stays held', () => {

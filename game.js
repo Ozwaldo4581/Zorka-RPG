@@ -12,6 +12,10 @@ import { HUD } from './ui/hud.js';
 import { AudioManager } from './audio_manager.js';
 import { ExperimentalProfileStore } from './persistence/experimental_profiles.js';
 import {
+    createPilotInput, getLockTrigger, KEYBOARD_PILOT_ACTIONS,
+    LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD, STICK_DEADZONE
+} from './pilot-input.js';
+import {
     checkCollision,
     nearestWrappedDisplacement,
     circleThickSegmentContact,
@@ -53,7 +57,6 @@ export const PLAYER_COLORS = Object.freeze([
     '#00ffff', '#ff00ff', '#ffff00', '#ff0000',
     '#00ff00', '#0000ff', '#ff8800', '#8800ff'
 ]);
-export const DEFAULT_P1_CONTROL_MODE = 'KEYBOARD';
 export const MISSILE_DAMAGE = 3;
 export const SPRAAK_ASSET_PATH = 'assets/spraak_wings_middle_256.png';
 export const RPG_DEBRIS_DROP_CHANCE = 0.33;
@@ -201,8 +204,6 @@ const TARGET_TIE_PRIORITY = Object.freeze({
     hazard: 2,
     asteroid: 3
 });
-const CONTROLLER_LOCK_ACQUIRE_THRESHOLD = 0.65;
-const CONTROLLER_LOCK_RELEASE_THRESHOLD = 0.25;
 const CONTROLLER_LOCK_MAX_DISTANCE = DESIGN_WIDTH;
 // CSS defines an inch as 96 CSS pixels, regardless of physical monitor density.
 export const AIM_POINT_ASSIST_CSS_PIXELS = 192;
@@ -234,7 +235,6 @@ const EXPERIMENTAL_SPECTER_SPAWN_RADIUS = 70;
 const EXPERIMENTAL_SECTOR_MESSAGE_DURATION = 2.25;
 const EXPERIMENTAL_OBJECTIVE_MESSAGE_DURATION = 4.5;
 const EXPERIMENTAL_SHORTCUT_APPROACH_MARGIN = 80;
-const CONTROLLER_AIM_DEADZONE = 0.15;
 const RAY_DISTANCE_TIE_EPSILON = 0.001;
 export const COMBAT_MUSIC_HOLD_DURATION = 5;
 export const SHIELD_RECHARGE_DELAYS = Object.freeze({
@@ -338,7 +338,9 @@ export class Game {
 
         this.lastTime = 0;
         this.keys = {};
-        this.mouse = { x: 0, y: 0, clicked: false, m2Held: false, m2Pressed: false, m2Released: false };
+        this.mouse = { x: DESIGN_WIDTH / 2, y: DESIGN_HEIGHT / 2, clicked: false, m2Held: false, m2Pressed: false, m2Released: false };
+        this.pilotInput = createPilotInput();
+        this.mouseLockActions = [];
         this.touch = this.createTouchInputState();
         this.domCursor = headless ? null : document.getElementById('custom-cursor');
 
@@ -346,19 +348,16 @@ export class Game {
         this.menuIndex = 0;
         this.menuCooldown = 0;
         this.currentMenuId = 'main-menu';
+        this.menuControllerButtons = new Map();
 
         // In-game floating pause menu (does not stop simulation)
         this.isPauseMenuOpen = false;
-        this.startBtnWasPressed = false;
         this.pauseMenuIndex = 0;
         this.pauseMenuCooldown = 0;
         this.activeModal = null;
         this.isShopMenuOpen = false;
         this.focusBeforeModal = null;
         
-        // Gamepad input is opt-in from the main Options screen.
-        this.gamepadEnabled = false;
-        this.p1ControlMode = DEFAULT_P1_CONTROL_MODE;
         this.swapUI = false;
         this.transformationKills = 20;
         this.cursorVisible = true;
@@ -508,7 +507,7 @@ export class Game {
             this.configurePlayerShields(p1);
             // Name input removed from HTML, just use P1
             p1.name = "PLAYER 1";
-            p1.controlMode = this.p1ControlMode;
+            p1.controlMode = 'KEYBOARD';
             this.players.push(p1);
 
             // NPCs for Solo Battle
@@ -552,7 +551,7 @@ export class Game {
             this.configurePlayerShields(p2);
             p1.name = "PLAYER 1";
             p2.name = "PLAYER 2";
-            p1.controlMode = this.p1ControlMode;
+            p1.controlMode = 'KEYBOARD';
             p2.controlMode = 'GAMEPAD'; // P2 is always gamepad
             this.players.push(p1, p2);
 
@@ -582,17 +581,15 @@ export class Game {
             || (this.gameState !== GAME_MODE.EXPERIMENTAL && this.hardcoreMode);
     }
 
-    refreshControlOptionButtons() {
-        const gamepadCheckbox = document.getElementById('main-gamepad-enabled');
-        if (gamepadCheckbox) {
-            gamepadCheckbox.checked = this.gamepadEnabled;
-            gamepadCheckbox.setAttribute('aria-checked', String(this.gamepadEnabled));
-        }
-    }
-
     getGamepads() {
-        if (!this.gamepadEnabled || !navigator.getGamepads) return [];
-        return navigator.getGamepads();
+        const browser = globalThis.navigator;
+        if (this.headless || typeof browser?.getGamepads !== 'function') return [];
+        try {
+            return Array.from(browser.getGamepads() || []).filter(pad => pad && pad.connected !== false);
+        } catch {
+            // Permissions policy can deny the API in embedded copies of the game.
+            return [];
+        }
     }
 
     areTransformationsEnabled() {
@@ -675,7 +672,7 @@ export class Game {
         const player = new Player(spawn.x, spawn.y, 1, chooseRandomPlayerColor());
         this.configurePlayerShields(player);
         player.name = 'PLAYER 1';
-        player.controlMode = this.p1ControlMode;
+        player.controlMode = 'KEYBOARD';
         this.players.push(player);
         this.spawnInitialAsteroids();
         this.spawnArcadeWave(1, 1);
@@ -1003,14 +1000,14 @@ export class Game {
         window.addEventListener('keydown', (e) => {
             this.audio.unlock();
             if (this.isShopMenuOpen) {
-                if (e.code === 'Escape') this.closeAdventureShop();
+                if (e.code === 'Escape' && !e.repeat) this.closeAdventureShop();
                 return;
             }
             if (this.coopViewActive) return;
+            const target = e.target;
+            const isEditable = target?.isContentEditable || target?.matches?.('input, textarea, select, [role="textbox"]');
             if (e.code === 'Tab') {
-                const target = e.target;
-                const isEditable = target?.isContentEditable || target?.matches?.('input, textarea, select');
-                if (!this.isShopMenuOpen && this.canAcceptGameplayInput() && !isEditable) {
+                if (this.canAcceptGameplayInput() && !isEditable) {
                     if (!e.repeat) this.keys.Tab = true;
                     e.preventDefault();
                 } else {
@@ -1018,16 +1015,29 @@ export class Game {
                 }
                 return;
             }
+            if (isEditable) return;
             if (this.gameState === 'SPLASH') {
                 this.advanceFromSplash();
                 return;
             }
-            this.keys[e.code] = true;
-            if (e.code === 'Space' && !e.repeat && this.openAdventureShop()) {
-                this.keys[e.code] = false;
-                e.preventDefault();
+            if (e.code === 'Escape' && !e.repeat && this.isInGameplayState()) {
+                if (this.activeModal === 'quit') this.closeQuitConfirmation();
+                else this.togglePauseMenu();
                 return;
             }
+            if (!this.canAcceptGameplayInput()) return;
+            if (this.gameState === GAME_MODE.EXPERIMENTAL) {
+                const action = KEYBOARD_PILOT_ACTIONS[e.code];
+                if (action) {
+                    e.preventDefault();
+                    if (e.repeat || this.keys[e.code]) return;
+                    if (e.code === 'Space' && this.openAdventureShop()) return;
+                    this.pilotInput.queue(action);
+                }
+                if (!e.repeat) this.keys[e.code] = true;
+                return;
+            }
+            this.keys[e.code] = true;
             if (e.code === 'KeyE' && !e.repeat && this.isInGameplayState()) {
                 Game.prototype.handleMissileFire.call(this, 1);
                 e.preventDefault();
@@ -1043,18 +1053,13 @@ export class Game {
             if (!e.repeat && Game.prototype.handleUtilityKeyDown.call(this, e.code)) {
                 e.preventDefault();
             }
-            if (e.code === 'Escape' && this.activeModal === 'quit') {
-                this.closeQuitConfirmation();
-                return;
-            }
-            if (e.code === 'Escape' && this.isInGameplayState()) {
-                this.togglePauseMenu();
-            }
         });
         window.addEventListener('keyup', (e) => this.keys[e.code] = false);
         window.addEventListener('mousemove', (e) => {
+            if (e.sourceCapabilities?.firesTouchEvents) return;
             this.cursorVisible = true;
             this.updateMouseAimPosition(e);
+            if (this.canAcceptGameplayInput()) this.pilotInput.moveMouse(e.clientX, e.clientY);
 
             if (this.domCursor) {
                 this.domCursor.style.left = `${e.clientX}px`;
@@ -1063,27 +1068,24 @@ export class Game {
             }
         });
         window.addEventListener('mousedown', (e) => {
-            if (this.isShopMenuOpen || this.coopViewActive || e.target?.id === 'btn-adventure-shop-open') return;
+            if (this.coopViewActive || e.sourceCapabilities?.firesTouchEvents) return;
             if (this.gameState === 'SPLASH') {
                 this.advanceFromSplash();
                 return;
             }
+            if (!this.canAcceptGameplayInput() || e.target !== this.canvas) return;
+            this.updateMouseAimPosition(e);
             if (e.button === 0) {
-                const point = this.getDesignPoint(e);
-                this.mouse.x = point.x;
-                this.mouse.y = point.y;
-                const selection = this.isInGameplayState() && !this.isPauseMenuOpen
-                    ? this.hud.getLevelUpgradeAt(this.mouse.x, this.mouse.y, this.players, this.gameState === 'PVP')
-                    : null;
-                if (selection && !this.isShopMenuOpen) selection.player.applyLevelUpgrade(selection.choice);
+                const selection = this.hud.getLevelUpgradeAt(this.mouse.x, this.mouse.y, this.players, this.gameState === 'PVP');
+                if (selection) selection.player.applyLevelUpgrade(selection.choice);
                 else this.mouse.clicked = true;
             }
-            if (e.button === 2 && !this.mouse.m2Held && e.target === this.canvas && this.isInGameplayState()
-                && !this.isPauseMenuOpen && this.players[0]?.controlMode === 'KEYBOARD') {
-                const point = this.getDesignPoint(e);
-                this.mouse.x = point.x;
-                this.mouse.y = point.y;
-                if (this.mouse.m2Released && !this.touch.persistentLock) this.players[0].clearAimLock();
+            if (e.button === 2 && !this.mouse.m2Held) {
+                if (this.gameState === GAME_MODE.EXPERIMENTAL) {
+                    this.mouseLockActions.push({ point: { x: this.mouse.x, y: this.mouse.y } });
+                } else if (this.mouse.m2Released && !this.touch.persistentLock) {
+                    this.players[0]?.clearAimLock('mouse');
+                }
                 this.mouse.m2Released = false;
                 this.mouse.m2Held = true;
                 this.mouse.m2Pressed = true;
@@ -1091,11 +1093,16 @@ export class Game {
             this.audio.unlock();
         });
         window.addEventListener('mouseup', (e) => {
+            if (e.sourceCapabilities?.firesTouchEvents) return;
             if (e.button === 0) this.mouse.clicked = false;
             if (e.button === 2) {
                 const wasHeld = this.mouse.m2Held;
                 this.mouse.m2Held = false;
                 this.mouse.m2Released = wasHeld;
+                if (wasHeld && this.gameState === GAME_MODE.EXPERIMENTAL) {
+                    if (this.mouseLockActions.at(-1)?.point) this.mouseLockActions.pop();
+                    this.mouseLockActions.push({ point: null });
+                }
             }
         });
         // Track pointer modality for control hints, including touch on hybrid devices.
@@ -1109,7 +1116,19 @@ export class Game {
         this.canvas.addEventListener('pointermove', (e) => this.handleTouchPointerMove(e));
         this.canvas.addEventListener('pointerup', (e) => this.handleTouchPointerEnd(e));
         this.canvas.addEventListener('pointercancel', (e) => this.handleTouchPointerEnd(e));
-        window.addEventListener('blur', () => this.resetLockInputs());
+        window.addEventListener('blur', () => {
+            this.localInputSuspended = true;
+            this.resetLockInputs();
+        });
+        window.addEventListener('focus', () => { this.localInputSuspended = false; });
+        window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
+            for (const sample of this.menuControllerButtons.values()) {
+                if (sample.index === gamepad.index) sample.index = undefined;
+            }
+            if (!this.coopViewActive && this.pilotInput.disconnect(gamepad)) {
+                this.players[0]?.resetControllerAimLock(true);
+            }
+        });
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) this.resetLockInputs();
         });
@@ -1170,7 +1189,6 @@ export class Game {
 
         document.getElementById('btn-solo-back').addEventListener('click', () => {
             document.getElementById('solo-menu').classList.add('hidden');
-            document.getElementById('controls-selection').classList.add('hidden');
             document.getElementById('main-menu').classList.remove('hidden');
             
             // The shared setup screen intentionally has no title; its selected
@@ -1212,7 +1230,6 @@ export class Game {
             popup.classList.remove('hidden');
             popup.querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
             refreshAudioOptionButtons();
-            this.refreshControlOptionButtons();
             refreshMovementAxisOptionButtons();
 
             document.querySelectorAll('.cursor-option-btn').forEach(btn => {
@@ -1280,16 +1297,6 @@ export class Game {
                 this.audio.setSfxVolumeLevel(parseInt(btn.dataset.sfxLevel));
                 refreshAudioOptionButtons();
             });
-        });
-
-        const mainGamepadCheckbox = document.getElementById('main-gamepad-enabled');
-
-        mainGamepadCheckbox?.addEventListener('change', (event) => {
-            this.gamepadEnabled = event.currentTarget.checked;
-            this.p1ControlMode = this.gamepadEnabled ? 'GAMEPAD' : 'KEYBOARD';
-            this.startBtnWasPressed = false;
-            this.refreshControlOptionButtons();
-            event.stopPropagation();
         });
 
         document.querySelectorAll('.movement-axis-btn').forEach(btn => {
@@ -1454,28 +1461,6 @@ export class Game {
             });
         }
 
-        // P1 Control Toggle
-        const kbBtn = document.getElementById('p1-keyboard-btn');
-        const gpBtn = document.getElementById('p1-gamepad-btn');
-        
-        kbBtn.addEventListener('click', (e) => {
-            if (kbBtn.disabled) return;
-            this.p1ControlMode = 'KEYBOARD';
-            kbBtn.classList.add('selected');
-            gpBtn.classList.remove('selected');
-            this.refreshControlOptionButtons();
-            e.stopPropagation();
-        });
-
-        gpBtn.addEventListener('click', (e) => {
-            if (gpBtn.disabled) return;
-            this.p1ControlMode = 'GAMEPAD';
-            gpBtn.classList.add('selected');
-            kbBtn.classList.remove('selected');
-            this.refreshControlOptionButtons();
-            e.stopPropagation();
-        });
-
         // Floating pause menu buttons
         document.getElementById('btn-pause-continue').addEventListener('click', () => {
             this.closePauseMenu();
@@ -1497,7 +1482,6 @@ export class Game {
             popup.querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
 
             refreshAudioOptionButtons();
-            this.refreshControlOptionButtons();
 
             document.querySelectorAll('.cursor-option-btn').forEach(btn => {
                 btn.classList.toggle(
@@ -1622,8 +1606,6 @@ export class Game {
         if (!this.isAdventureShopAvailable() || this.isShopMenuOpen
             || this.isPauseMenuOpen || this.activeModal || this.optionsOpenedFromPause) return false;
         this.resetLockInputs();
-        this.keys = {};
-        this.mouse.clicked = false;
         this.isShopMenuOpen = true;
         this.renderedShopState = null;
         document.getElementById('btn-adventure-shop-open').hidden = true;
@@ -1636,8 +1618,6 @@ export class Game {
     closeAdventureShop() {
         if (!this.isShopMenuOpen) return;
         this.isShopMenuOpen = false;
-        this.keys = {};
-        this.mouse.clicked = false;
         document.getElementById('adventure-shop-menu').classList.add('hidden');
         this.canvas.focus();
     }
@@ -1657,18 +1637,17 @@ export class Game {
 
     updateAdventureShop(dt) {
         const available = this.isAdventureShopAvailable();
-        const canOpen = available && !this.isPauseMenuOpen && !this.activeModal && !this.optionsOpenedFromPause;
+        const controlsAvailable = !this.localInputSuspended && !document.hidden;
+        const canOpen = available && controlsAvailable && !this.isPauseMenuOpen && !this.activeModal && !this.optionsOpenedFromPause;
         document.getElementById('btn-adventure-shop-open').hidden = !canOpen || this.isShopMenuOpen;
 
         const pad = Array.from(this.getGamepads()).find(Boolean);
-        const held = Boolean(pad?.buttons[0]?.pressed);
-        const pressed = held && !this.shopConfirmHeld;
-        this.shopConfirmHeld = held;
+        const pressed = this.readControllerMenuPress(pad, 0);
         if (this.isShopMenuOpen) {
             if (!available) this.closeAdventureShop();
             else {
                 this.refreshAdventureShop();
-                this.updateMenuNavigation(dt, pressed);
+                if (controlsAvailable) this.updateMenuNavigation(dt, pressed);
             }
         } else if (canOpen && pressed) {
             this.openAdventureShop();
@@ -1808,20 +1787,28 @@ export class Game {
     }
 
     resetMouseLockInput() {
-        this.mouse.m2Held = false;
-        this.mouse.m2Pressed = false;
-        this.mouse.m2Released = false;
-        this.players[0]?.clearAimLock();
-        this.resetTouchInput();
+        if (this.mouse) {
+            this.mouse.clicked = false;
+            this.mouse.m2Held = false;
+            this.mouse.m2Pressed = false;
+            this.mouse.m2Released = false;
+        }
+        if (this.mouseLockActions) this.mouseLockActions.length = 0;
+        Game.prototype.resetTouchInput.call(this);
     }
 
     resetLockInputs() {
-        this.resetMouseLockInput();
-        if (this.keys) this.keys.Tab = false;
-        this.players.forEach(player => {
+        Game.prototype.resetMouseLockInput.call(this);
+        this.keys = {};
+        this.pilotInput?.reset();
+        if (this.coopViewActive) return;
+        for (const player of this.players || []) {
+            if (player.isNPC) continue;
             player.scrapMagnetActive = false;
-            player.resetControllerAimLock(true);
-        });
+            player.beamHookTarget = null;
+            player.shouldFire = false;
+            player.resetAimLockInput();
+        }
     }
 
     createTouchInputState() {
@@ -1848,7 +1835,9 @@ export class Game {
     canAcceptGameplayInput() {
         return this.isInGameplayState() && !this.isPauseMenuOpen && !this.activeModal
             && !this.optionsOpenedFromPause && !this.isShopMenuOpen
-            && !this.victoryFadeActive && !this.victoryScreenActive;
+            && !this.victoryFadeActive && !this.victoryScreenActive && !this.localInputSuspended
+            && !globalThis.document?.hidden
+            && (Boolean(this.coopPilots) || (!this.players?.[0]?.isDead && !this.players?.[0]?.isEliminated));
     }
 
     handleTouchPointerDown(event) {
@@ -1899,7 +1888,8 @@ export class Game {
                 channel.mode = 'AIM_FIRE';
                 channel.holdResolved = true;
                 this.touch.persistentLock = false;
-                this.players[0]?.clearAimLock();
+                const player = this.players[0];
+                if (!player?.aimLockSource || player.aimLockSource === 'touch') player?.clearAimLock();
             }
         }
         return true;
@@ -2054,10 +2044,10 @@ export class Game {
 
         const iy = gp.axes[1];
         const ix = gp.axes[0];
-        const up = gp.buttons[12].pressed || iy < -0.5;
-        const down = gp.buttons[13].pressed || iy > 0.5;
-        const left = gp.buttons[14].pressed || ix < -0.5;
-        const right = gp.buttons[15].pressed || ix > 0.5;
+        const up = gp.buttons[12]?.pressed || iy < -0.5;
+        const down = gp.buttons[13]?.pressed || iy > 0.5;
+        const left = gp.buttons[14]?.pressed || ix < -0.5;
+        const right = gp.buttons[15]?.pressed || ix > 0.5;
 
         const direction = up ? 'up' : down ? 'down' : left ? 'left' : right ? 'right' : null;
         const current = menuEl.querySelector('.focused') || buttons[this.pauseMenuIndex] || buttons[0];
@@ -2074,7 +2064,7 @@ export class Game {
         }
 
         // Selection (A / Button 0)
-        if (gp.buttons[0].pressed) {
+        if (gp.buttons[0]?.pressed) {
             const selectedBtn = buttons[this.pauseMenuIndex];
             if (selectedBtn) {
                 selectedBtn.click();
@@ -2581,25 +2571,6 @@ export class Game {
         }
         if (code === 'Digit4') return Game.prototype.fireUtilityBlackHole.call(this, player);
         return false;
-    }
-
-    updateGamepadUtilityIntents(player, gamepad) {
-        // Standard Xbox layout. Sample even while menus own the controller.
-        this.gamepadUtilityButtons ??= new WeakMap();
-        const previous = this.gamepadUtilityButtons.get(player);
-        this.gamepadUtilityButtons.set(player, gamepad?.buttons.map(button => button.pressed));
-        if (!gamepad || player.isDead || player.isEliminated
-            || !Game.prototype.canAcceptGameplayInput.call(this)) return false;
-
-        const justPressed = index => gamepad.buttons[index]?.pressed && !previous?.[index];
-        // Check readiness before Player.update advances cooldown, reload, and immunity.
-        const missileIntent = justPressed(2) && player.canFireMissile(); // X
-        if (justPressed(4)) Game.prototype.activateUtilityIntent.call(this, player, 'KeyQ'); // LB
-        if (justPressed(1)) Game.prototype.activateUtilityIntent.call(this, player, 'Space'); // B
-        if (justPressed(12)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit2'); // D-pad Up
-        if (justPressed(14)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit3'); // D-pad Left
-        if (justPressed(15)) Game.prototype.activateUtilityIntent.call(this, player, 'Digit4'); // D-pad Right
-        return missileIntent;
     }
 
     updateHeldUtilityIntents(player, gamepad = null, pilotIntent = null) {
@@ -3352,7 +3323,7 @@ export class Game {
         this.camera.follow(human);
         this.camera.useDirectWorld();
         Game.prototype.beginGameplayMusic.call(this);
-        this.resetMouseLockInput();
+        this.resetLockInputs();
         return true;
     }
 
@@ -3442,7 +3413,6 @@ export class Game {
         document.getElementById('main-options-popup').querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
         document.getElementById('help-popup').classList.add('hidden');
         document.getElementById('help-popup').querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
-        document.getElementById('controls-selection').classList.add('hidden');
         this.menuIndex = 0;
         this.lastActiveMenuId = 'main-menu';
         
@@ -3686,7 +3656,10 @@ export class Game {
     }
 
     getAssignedGamepad(player, gamepads) {
-        const connected = Array.from(gamepads).filter(gamepad => gamepad !== null);
+        if (!player || player.isNPC) return null;
+        const connected = Array.from(gamepads).filter(gamepad => gamepad && gamepad.connected !== false);
+        if (this.coopViewActive || this.gameState === GAME_MODE.EXPERIMENTAL && player.id === 1) return connected[0] || null;
+        // Dormant split-screen setup retains distinct controllers for its two seats.
         if (player.id === 1 && player.controlMode === 'GAMEPAD') return connected[0] || null;
         if (player.id !== 2) return null;
         const p1OnGamepad = this.players[0]?.controlMode === 'GAMEPAD';
@@ -3698,31 +3671,134 @@ export class Game {
             player.resetControllerAimLock(true);
             return;
         }
-        const button = gamepad.buttons?.[6];
-        const hasAnalogValue = Number.isFinite(button?.value) && (button.value > 0 || !button.pressed);
-        const value = hasAnalogValue ? button.value : (button?.pressed ? 1 : 0);
         const isSearching = player.updateControllerAimLockTrigger(
-            value,
-            CONTROLLER_LOCK_ACQUIRE_THRESHOLD,
-            CONTROLLER_LOCK_RELEASE_THRESHOLD
+            getLockTrigger(gamepad), LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD
         );
         if (!isSearching) return;
-        const direction = player.getControllerAimDirection(gamepad, CONTROLLER_AIM_DEADZONE);
+        const direction = player.getControllerAimDirection(gamepad, STICK_DEADZONE);
         const target = this.findControllerAimLockTarget(player, direction);
         if (target) player.acquireControllerAimLock(target);
     }
 
-    beginPlayerOneAimLock(player, camera) {
+    beginPlayerOneAimLock(player, camera, point = this.mouse) {
         const viewport = {
             x: 0,
             y: 0,
             width: this.gameState === 'PVP' ? DESIGN_WIDTH / 2 : DESIGN_WIDTH,
             height: DESIGN_HEIGHT
         };
-        const worldPoint = camera.screenToWorld(this.mouse.x, this.mouse.y, viewport);
+        const worldPoint = camera.screenToWorld(point.x, point.y, viewport);
         const target = this.findAimLockTargetAt(player, worldPoint.x, worldPoint.y, { camera });
         if (!target) return false;
-        return player.beginAimLock(target);
+        return player.beginAimLock(target, 'mouse');
+    }
+
+    getMousePilotAim(player, camera) {
+        const { x, y, clicked } = this.mouse || {};
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !camera?.screenToWorld) return null;
+        const point = camera.screenToWorld(x, y);
+        const dx = point.x - player.x;
+        const dy = point.y - player.y;
+        return Math.abs(dx * camera.zoom) > 2 || Math.abs(dy * camera.zoom) > 2 || clicked
+            ? Math.atan2(dy, dx) : null;
+    }
+
+    tryControllerAimLock(player, aim) {
+        if (player.controllerAimLockPhase !== 'SEARCHING') return;
+        const heading = Number.isFinite(aim) ? aim : player.rotation - Math.PI / 2;
+        const target = this.findControllerAimLockTarget(player, { x: Math.cos(heading), y: Math.sin(heading) });
+        if (target) player.acquireControllerAimLock(target);
+    }
+
+    updateSoloAdventurePilot(player, dt, worldRules, gamepad) {
+        this.pilotInput ??= createPilotInput();
+        const enabled = this.canAcceptGameplayInput();
+        const camera = this.getPlayerOneCamera();
+        if (enabled && this.touch) this.updateTouchAimLock();
+        const input = this.pilotInput.sample({
+            enabled,
+            keys: this.keys,
+            mouseFire: this.mouse?.clicked,
+            mouseAim: this.getMousePilotAim(player, camera),
+            pad: gamepad,
+            touch: this.touch ? this.getTouchIntent() : null
+        });
+        const actions = this.pilotInput.takeActions();
+        const mouseLocks = this.mouseLockActions?.splice(0) || [];
+        if (!enabled) player.resetAimLockInput();
+        else {
+            if (!input.controller || input.controllerLost) player.resetControllerAimLock(true);
+            for (const { point } of mouseLocks) {
+                if (point) this.beginPlayerOneAimLock(player, camera, point);
+                else player.clearAimLock('mouse');
+            }
+            // Mouse edges were recorded before this poll. A fresh LT press is later;
+            // an older LT search is canceled if a mouse request succeeded above.
+            if (input.controller && player.updateControllerAimLockTrigger(
+                input.trigger, LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD
+            )) this.tryControllerAimLock(player, input.controllerAim);
+        }
+        this.updateAdventurePilot(player, dt, worldRules, { ...input, axes: this.movementAxisMode }, enabled ? actions : []);
+        if (this.touch?.persistentLock && player.aimLockSource !== 'touch') this.touch.persistentLock = false;
+    }
+
+    updateCoopAdventurePilot(player, dt, worldRules, received) {
+        const input = received?.shopOpen ? null : received;
+        const actions = new Set();
+        if (!input) player.resetAimLockInput();
+        for (const { value, lockAim, distance } of received?.actions || []) {
+            const [kind, product] = value.split(':');
+            if (['weapon', 'select', 'utility', 'modify'].includes(kind)) {
+                this.handleAdventureShopAction(kind, product, player);
+                continue;
+            }
+            if (!input) continue;
+            if (value === 'reset') {
+                player.resetAimLockInput();
+                actions.clear();
+            } else if (value === 'controller-lost') {
+                player.resetControllerAimLock(true);
+            } else if (value === 'lt-release') {
+                player.resetControllerAimLock();
+            } else if (value === 'lt-press') {
+                player.updateControllerAimLockTrigger(LT_ACQUIRE_THRESHOLD, LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD);
+                this.tryControllerAimLock(player, lockAim);
+            } else if (value === 'lock') {
+                const target = this.findAimLockTargetAt(player,
+                    player.x + Math.cos(lockAim) * distance, player.y + Math.sin(lockAim) * distance,
+                    { camera: this.coopCameras.get(player) });
+                if (target) player.beginAimLock(target, 'mouse');
+            } else if (value === 'unlock') {
+                player.clearAimLock('mouse');
+            } else {
+                actions.add(value);
+            }
+        }
+        if (input?.controller && input.action !== 'reset') {
+            if (input.trigger <= LT_RELEASE_THRESHOLD) player.resetControllerAimLock();
+            else this.tryControllerAimLock(player, input.controllerAim);
+        } else if (input && !input.controller) player.resetControllerAimLock(true);
+        this.updateAdventurePilot(player, dt, worldRules, input || {}, actions);
+    }
+
+    updateAdventurePilot(player, dt, worldRules, input, actions) {
+        this.updateHeldUtilityIntents(player, null, input);
+        let missileIntent = false;
+        let fireIntent = input.fire;
+        for (const action of actions) {
+            if (action === 'missile') missileIntent = player.canFireMissile();
+            else if (action === 'reload') this.handleManualReload(player.id);
+            else if (action === 'fire-press') fireIntent = true;
+            else if (action.startsWith('ability:')) this.activateUtilityIntent(player, action.slice(8));
+        }
+        player.update(dt, {
+            worldRules,
+            pilotIntent: input,
+            isAimTargetValid: target => this.isValidAimLockTarget(player, target)
+        });
+        this.applyBeamHookConstraint(player);
+        if (missileIntent) this.handleMissileFire(player.id);
+        if (fireIntent && player.shotTimer <= 0) this.handleFire(player.id);
     }
 
     updateTouchAimLock(now = performance.now()) {
@@ -3740,7 +3816,7 @@ export class Game {
             filter: entity => entity instanceof Player || entity instanceof Asteroid
         });
         if (!target) return false;
-        this.touch.lock.acquired = player.beginAimLock(target);
+        this.touch.lock.acquired = player.beginAimLock(target, 'touch');
         this.touch.persistentLock = this.touch.lock.acquired;
         return this.touch.lock.acquired;
     }
@@ -3789,13 +3865,9 @@ export class Game {
 
         this.updateGamepadVisibilityDetection();
         this.updateStartButton();
-        if (this.gameState === GAME_MODE.EXPERIMENTAL && !this.isShopMenuOpen && !this.canAcceptGameplayInput()) {
-            const gamepads = this.getGamepads();
-            for (const player of this.players) {
-                if (player.isNPC) continue;
-                Game.prototype.updateGamepadUtilityIntents.call(this, player, this.getAssignedGamepad(player, gamepads));
-                Game.prototype.updateHeldUtilityIntents.call(this, player);
-            }
+        if (this.gameState === GAME_MODE.EXPERIMENTAL) this.updateAdventureShop(dt);
+        if (this.gameState === 'MENU' || this.gameState === 'SPLASH' || !this.canAcceptGameplayInput()) {
+            this.pilotInput.sample({ enabled: false, pad: this.getGamepads()[0] });
         }
 
         if (this.gameState === 'SPLASH') {
@@ -3819,7 +3891,6 @@ export class Game {
         } else {
             this.updateMenuNavigation(dt);
         }
-        if (this.gameState === GAME_MODE.EXPERIMENTAL) this.updateAdventureShop(dt);
         this.draw();
 
         requestAnimationFrame((t) => this.loop(t));
@@ -3835,7 +3906,7 @@ export class Game {
             
             // Check buttons
             for (const btn of gp.buttons) {
-                if (btn.pressed) {
+                if (btn?.pressed) {
                     this.cursorVisible = false;
                     if (this.domCursor) this.domCursor.style.display = 'none';
                     return;
@@ -3853,24 +3924,26 @@ export class Game {
         }
     }
 
+    readControllerMenuPress(pad, button) {
+        const previous = this.menuControllerButtons.get(button);
+        const held = Boolean(pad?.buttons[button]?.pressed);
+        const samePad = previous?.index === pad?.index && previous?.id === pad?.id;
+        this.menuControllerButtons.set(button, {
+            index: pad?.index, id: pad?.id, held, seen: Boolean(pad) || Boolean(previous?.seen)
+        });
+        return held && (samePad ? !previous?.held : !previous?.seen);
+    }
+
     // Gamepad Start button (button index 9) acts like Escape: toggles the floating pause menu
     updateStartButton() {
-        if (this.isShopMenuOpen || this.activeModal || !this.isInGameplayState()) {
-            this.startBtnWasPressed = false;
-            return;
-        }
         const gamepads = this.getGamepads();
-        let anyStartPressed = false;
-        for (const gp of gamepads) {
-            if (gp && gp.buttons[9] && gp.buttons[9].pressed) {
-                anyStartPressed = true;
-                break;
-            }
-        }
-        if (anyStartPressed && !this.startBtnWasPressed) {
+        const pad = this.gameState === GAME_MODE.EXPERIMENTAL ? gamepads[0]
+            : gamepads.find(gp => gp?.buttons[9]?.pressed) || gamepads[0];
+        const pressed = this.readControllerMenuPress(pad, 9);
+        if (pressed && this.isInGameplayState() && !this.isShopMenuOpen && !this.activeModal
+            && !this.optionsOpenedFromPause && !this.localInputSuspended && !globalThis.document?.hidden) {
             this.togglePauseMenu();
         }
-        this.startBtnWasPressed = anyStartPressed;
     }
 
     updateSplash(dt) {
@@ -3881,7 +3954,7 @@ export class Game {
         for (const gp of gamepads) {
             if (gp) {
                 for (const btn of gp.buttons) {
-                    if (btn.pressed) {
+                    if (btn?.pressed) {
                         this.advanceFromSplash();
                         return;
                     }
@@ -3912,11 +3985,6 @@ export class Game {
     updateMenuNavigation(dt, shopConfirmPressed = false) {
         if (this.titleInputLockTimer > 0) return; 
 
-        // Update gamepad connection statuses in visible menus
-        if (!document.getElementById('solo-menu').classList.contains('hidden')) {
-            this.updateGamepadStatus();
-        }
-        
         const gamepads = this.getGamepads();
         const gp = Array.from(gamepads).find(gamepad => gamepad !== null) || null;
         if (!gp) return;
@@ -3979,10 +4047,10 @@ export class Game {
         // Navigation (Stick or D-pad)
         const iy = gp.axes[1];
         const ix = gp.axes[0];
-        const up = gp.buttons[12].pressed || iy < -0.5;
-        const down = gp.buttons[13].pressed || iy > 0.5;
-        const left = gp.buttons[14].pressed || ix < -0.5;
-        const right = gp.buttons[15].pressed || ix > 0.5;
+        const up = gp.buttons[12]?.pressed || iy < -0.5;
+        const down = gp.buttons[13]?.pressed || iy > 0.5;
+        const left = gp.buttons[14]?.pressed || ix < -0.5;
+        const right = gp.buttons[15]?.pressed || ix > 0.5;
 
         const direction = up ? 'up' : down ? 'down' : left ? 'left' : right ? 'right' : null;
         const current = buttons.find(button => button.classList.contains('focused')) || buttons[this.menuIndex] || buttons[0];
@@ -4001,86 +4069,13 @@ export class Game {
         }
 
         // Selection (A / Button 0)
-        if (this.isShopMenuOpen ? shopConfirmPressed : gp.buttons[0].pressed) {
+        if (this.isShopMenuOpen ? shopConfirmPressed : gp.buttons[0]?.pressed) {
             const selectedBtn = buttons[this.menuIndex];
             if (selectedBtn) {
                 selectedBtn.click();
                 this.menuCooldown = 0.3;
             }
         }
-    }
-
-    updateGamepadStatus() {
-        const gamepads = Array.from(this.getGamepads()).filter(g => g !== null);
-        const count = gamepads.length;
-        const statusEl = document.getElementById('gamepad-status');
-        const kbBtn = document.getElementById('p1-keyboard-btn');
-        const gpBtn = document.getElementById('p1-gamepad-btn');
-        const isPvP = this.pendingMode === 'PVP';
-
-        if (!this.gamepadEnabled) {
-            if (statusEl) statusEl.innerText = 'GAMEPAD DISABLED IN OPTIONS';
-            if (kbBtn) {
-                kbBtn.disabled = false;
-                kbBtn.classList.add('selected');
-            }
-            if (gpBtn) {
-                gpBtn.disabled = true;
-                gpBtn.classList.remove('selected');
-            }
-            this.p1ControlMode = 'KEYBOARD';
-            return;
-        }
-
-        if (statusEl) statusEl.innerText = `${count} GAMEPAD(S) DETECTED`;
-
-        if (count === 0) {
-            // Chrome can briefly hide gamepads from an embedded itch.io frame until
-            // the frame receives controller interaction. Preserve the player's
-            // selected/default control mode instead of silently switching to keyboard.
-            kbBtn.disabled = false;
-            gpBtn.disabled = true;
-            if (this.p1ControlMode === 'GAMEPAD') {
-                gpBtn.classList.add('selected');
-                kbBtn.classList.remove('selected');
-            } else {
-                kbBtn.classList.add('selected');
-                gpBtn.classList.remove('selected');
-            }
-        } else if (count === 1) {
-            if (isPvP) {
-                // Only 1 controller in PVP: force it onto P1, P2 needs a controller of their own
-                gpBtn.classList.add('selected');
-                gpBtn.disabled = true;
-                kbBtn.classList.remove('selected');
-                kbBtn.disabled = true;
-                this.p1ControlMode = 'GAMEPAD';
-                if (statusEl) statusEl.innerText += " - PLAYER 2, PLEASE CONNECT A CONTROLLER";
-            } else {
-                // Solo mode: 1 gamepad can be used by P1
-                kbBtn.disabled = false;
-                gpBtn.disabled = false;
-                if (this.p1ControlMode === 'GAMEPAD') {
-                    gpBtn.classList.add('selected');
-                    kbBtn.classList.remove('selected');
-                } else {
-                    kbBtn.classList.add('selected');
-                    gpBtn.classList.remove('selected');
-                }
-            }
-        } else if (count >= 2) {
-            // User can choose
-            kbBtn.disabled = false;
-            gpBtn.disabled = false;
-            if (this.p1ControlMode === 'KEYBOARD') {
-                kbBtn.classList.add('selected');
-                gpBtn.classList.remove('selected');
-            } else {
-                gpBtn.classList.add('selected');
-                kbBtn.classList.remove('selected');
-            }
-        }
-        this.refreshControlOptionButtons();
     }
 
     update(dt) {
@@ -4127,51 +4122,9 @@ export class Game {
                 player.previousX = player.x;
                 player.previousY = player.y;
                 if (this.coopPilots && !player.isNPC) {
-                    const received = this.coopInputs.get(-player.id);
-                    const input = received?.shopOpen ? null : received;
-                    if (!input || (!input.controller && (player.controllerAimLockPhase === 'SEARCHING'
-                        || player.controllerAimLockPhase === 'ACQUIRED'))) {
-                        player.resetControllerAimLock(true);
-                    }
-                    for (const { value: action, aim, distance } of received?.actions || []) {
-                        const [kind, product] = action.split(':');
-                        if (['weapon', 'select', 'utility', 'modify'].includes(kind)) {
-                            this.handleAdventureShopAction(kind, product, player);
-                        }
-                        if (!input) continue;
-                        if (kind === 'ability') this.activateUtilityIntent(player, product);
-                        if (action === 'reload') this.handleManualReload(player.id);
-                        if (action === 'unlock') player.clearAimLock();
-                        if (action === 'lock') {
-                            const target = this.findAimLockTargetAt(player,
-                                player.x + Math.cos(aim) * distance,
-                                player.y + Math.sin(aim) * distance);
-                            if (target) player.beginAimLock(target);
-                        }
-                    }
-                    const actions = input?.actions || [];
-                    if (input?.controller) {
-                        if (player.updateControllerAimLockTrigger(input.trigger,
-                            CONTROLLER_LOCK_ACQUIRE_THRESHOLD, CONTROLLER_LOCK_RELEASE_THRESHOLD)) {
-                            const target = this.findControllerAimLockTarget(
-                                player, { x: Math.cos(input.aim), y: Math.sin(input.aim) });
-                            if (target) player.acquireControllerAimLock(target);
-                        }
-                    }
-                    this.updateHeldUtilityIntents(player, null, input || {});
-                    const missileIntent = actions.some(action => action.value === 'missile') && player.canFireMissile();
-                    player.update(dt, {
-                        worldRules,
-                        pilotIntent: input || {},
-                        isAimTargetValid: target => this.isValidAimLockTarget(player, target)
-                    });
-                    Game.prototype.applyBeamHookConstraint.call(this, player);
-                    if (missileIntent) this.handleMissileFire(player.id);
-                    if (input?.fire || actions.some(action => action.value === 'fire-press')) this.handleFire(player.id);
-                } else if (this.isShopMenuOpen && !player.isNPC) {
-                    this.updateGamepadUtilityIntents(player, this.getAssignedGamepad(player, gamepads));
-                    this.updateHeldUtilityIntents(player);
-                    player.update(dt, { worldRules, pilotIntent: {} });
+                    this.updateCoopAdventurePilot(player, dt, worldRules, this.coopInputs.get(-player.id));
+                } else if (worldRules.usesRooms && player.id === 1 && !player.isNPC) {
+                    this.updateSoloAdventurePilot(player, dt, worldRules, this.getAssignedGamepad(player, gamepads));
                 } else if (player.id <= 2 && !player.isNPC) {
                     const oldPrestigeLevel = player.prestigeLevel;
                     const inputCamera = player.id === 1 ? this.getPlayerOneCamera() : this.camera;
@@ -4182,10 +4135,6 @@ export class Game {
                     const assignedGamepad = this.getAssignedGamepad(player, gamepads);
                     if (player.controlMode === 'GAMEPAD') this.updateControllerAimLock(player, assignedGamepad);
                     else if (player.controllerAimLockPhase !== 'ARMED') player.resetControllerAimLock();
-                    const adventurePad = worldRules.usesRooms ? assignedGamepad : null;
-                    Game.prototype.updateHeldUtilityIntents.call(this, player, adventurePad);
-                    const missileIntent = worldRules.usesRooms
-                        && Game.prototype.updateGamepadUtilityIntents.call(this, player, adventurePad);
                     const isAimTargetValid = target => this.isValidAimLockTarget(player, target);
                     const touchIntent = player.id === 1 ? this.getTouchIntent() : null;
                     player.update(dt, {
@@ -4264,7 +4213,6 @@ export class Game {
 
                     // Gamepad Firing logic
                     if (assignedGamepad && Game.prototype.canAcceptGameplayInput.call(this)) {
-                        if (missileIntent) Game.prototype.handleMissileFire.call(this, player.id);
                         const rt = assignedGamepad.buttons[7]; // R2 / RT
                         if (rt?.pressed && player.shotTimer <= 0) {
                             this.handleFire(player.id);
@@ -5213,8 +5161,10 @@ export class Game {
             player.pendingSpecterRecoveryScrap = Math.max(0, Number(player.scrap) || 0);
             player.scrap = 0;
         }
-        player.resetControllerAimLock(true);
-        if (!player.isNPC && player.id === 1) Game.prototype.resetTouchInput.call(this);
+        player.resetAimLockInput();
+        player.scrapMagnetActive = false;
+        player.beamHookTarget = null;
+        if (!player.isNPC && player.id === 1 && !this.coopPilots) Game.prototype.resetLockInputs.call(this);
         this.clearAimLocksForTarget(player);
         player.respawnTimer = player.noRespawn ? 0 : 2;
 
@@ -6091,6 +6041,8 @@ export class Game {
         const target = mousePlayer?.lockedAimTarget;
         return Boolean(
             target
+            && !this.coopViewActive
+            && (mousePlayer.aimLockSource === 'mouse' || !mousePlayer.aimLockSource)
             && Number.isFinite(target.x)
             && Number.isFinite(target.y)
             && this.isValidAimLockTarget(mousePlayer, target)
@@ -6105,10 +6057,8 @@ export class Game {
     }
 
     getMouseControlledPlayer() {
-        if (this.coopViewActive) return this.p1ControlMode === 'KEYBOARD' ? this.players[0] : null;
-        return this.players.find(player =>
-            player.id === 1 && !player.isNPC && player.controlMode === 'KEYBOARD'
-        ) || null;
+        if (this.coopViewActive) return this.players[0] || null;
+        return this.players.find(player => player.id === 1 && !player.isNPC) || null;
     }
 
     updateCursorVisuals() {

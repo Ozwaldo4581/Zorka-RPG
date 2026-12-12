@@ -182,3 +182,35 @@ test('both controller branches honor the movement setting through every LT lock 
         }
     }
 });
+
+test('Adventure applies one movement vector while the right stick independently owns aim', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    for (const mode of Object.values(MOVEMENT_AXIS_MODE)) {
+        const game = new Game(null, { headless: true });
+        game.startExperimentalMode();
+        game.setMovementAxisMode(mode);
+        const player = game.getHumanPlayer();
+        const pad = { index: 0, axes: [0, 0, 0, 0], buttons: [] };
+        game.getGamepads = () => [pad];
+        const dt = 0.01;
+        const impulse = player.getEffectiveThrust() * dt;
+        const update = (absolute, newtonian) => {
+            const { vx, vy } = player;
+            game.update(dt);
+            const expected = mode === MOVEMENT_AXIS_MODE.ABSOLUTE ? absolute : newtonian;
+            assertVelocityChange(player, { vx, vy }, expected.map(axis => axis * impulse));
+            assertFacing(player, Math.PI / 2);
+        };
+
+        game.update(dt);
+        pad.axes = [-0.5, 0.6, 1, 0];
+        Object.assign(game.keys, { KeyW: true, KeyD: true });
+        update([1, -1], [1, 1]);
+
+        Object.assign(game.keys, { KeyD: false, KeyS: true });
+        update([0, 0], [0, 0]);
+
+        Object.assign(game.keys, { KeyW: false, KeyS: false });
+        update([-0.5, 0.6], [-0.6, -0.5]);
+    }
+});

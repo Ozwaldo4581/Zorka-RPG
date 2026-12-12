@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { INPUT_TIMEOUT_MS, RECONNECT_MS, SNAPSHOT_INTERVAL_MS, VERSION, validInput } from './protocol.js';
+import { INPUT_TIMEOUT_MS, RECONNECT_MS, SNAPSHOT_INTERVAL_MS, VERSION, validInput, isShopAction } from './protocol.js';
 import { packAdventureSnapshot } from './snapshot-codec.js';
 
 const MAX_CONNECTIONS = 24;
@@ -17,6 +17,15 @@ function matches(provided, expected) {
     const value = Buffer.from(provided);
     const secret = Buffer.from(expected);
     return value.length === secret.length && timingSafeEqual(value, secret);
+}
+
+function discardPendingLock(actions, release) {
+    const mouse = release === 'unlock';
+    if (!mouse && release !== 'lt-release' && release !== 'controller-lost') return;
+    const press = mouse ? 'lock' : 'lt-press';
+    const index = actions.findLastIndex(({ value }) => value === press || value === 'reset'
+        || (mouse ? value === 'unlock' : value === 'lt-release' || value === 'controller-lost'));
+    if (actions[index]?.value === press) actions.splice(index, 1);
 }
 
 export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, simulation }) {
@@ -65,13 +74,22 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
         pilot.socket.send(frame);
     }
 
+    function clearInput(pilot) {
+        pilot.input = null;
+        pilot.actions.length = 0;
+        simulation.clearPilotInput?.(pilot.id);
+    }
+
     function disconnect(pilot, socket) {
         if (pilot?.socket !== socket) return;
         pilot.socket = null;
         pilot.expiresAt = Date.now() + RECONNECT_MS;
-        pilot.input = null;
-        // If the last socket closed, there may be no simulation tick before a resume snapshot.
-        simulation.clearPilotInput?.(pilot.id);
+        // The final socket may close without another simulation tick before a resume snapshot.
+        clearInput(pilot);
+    }
+
+    function expireInput(pilot, now) {
+        if (pilot.input && now - pilot.inputAt > INPUT_TIMEOUT_MS) clearInput(pilot);
     }
 
     function expire(now) {
@@ -135,10 +153,25 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
                 if (message.type !== 'input' || !validInput(message)) return reject(socket, 'invalid-message');
                 if (message.seq > pilot.lastInputSeq) {
                     pilot.lastInputSeq = message.seq;
-                    if (message.action && pilot.actions.length >= 16) return reject(socket, 'too-many-actions');
-                    if (message.action) pilot.actions.push({ value: message.action, aim: message.aim, distance: message.distance });
+                    const now = performance.now();
+                    expireInput(pilot, now);
+                    const { action, lockAim, distance } = message;
+                    if (action === 'reset') {
+                        // A reset discards unprocessed flight actions while keeping shop transactions.
+                        pilot.actions = pilot.actions.filter(({ value }) => isShopAction(value));
+                        Object.assign(message, { aim: null, controllerAim: null, forward: 0, strafe: 0,
+                            fire: false, magnet: false, hook: false, touch: false, cancelBrake: false, trigger: 0 });
+                    }
+                    if (action) {
+                        discardPendingLock(pilot.actions, action);
+                        if (pilot.actions.length >= 16) return reject(socket, 'too-many-actions');
+                        const entry = { value: action };
+                        if (action === 'lock' || action === 'lt-press') entry.lockAim = lockAim;
+                        if (action === 'lock') entry.distance = distance;
+                        pilot.actions.push(entry);
+                    }
                     pilot.input = message;
-                    pilot.inputAt = performance.now();
+                    pilot.inputAt = now;
                 }
                 return;
             }
@@ -181,7 +214,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
             pilot.inFlightBytes = 0;
             pilot.acknowledgedTick = -1;
             pilot.acknowledgedEventCursor = 0;
-            if (oldSocket) simulation.clearPilotInput?.(pilot.id);
+            if (oldSocket) clearInput(pilot);
             oldSocket?.close(1008, 'Connection replaced');
             sendSnapshot(pilot, { type: 'admitted', version: VERSION, id: pilot.id, resume: pilot.credential });
         });
@@ -204,9 +237,9 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
         while (accumulator >= STEP_MS) {
             const inputs = new Map();
             for (const pilot of connected) {
-                const actions = pilot.actions.splice(0);
-                if (now - pilot.inputAt <= INPUT_TIMEOUT_MS && pilot.input) {
-                    inputs.set(pilot.id, { ...pilot.input, actions });
+                expireInput(pilot, now);
+                if (pilot.input) {
+                    inputs.set(pilot.id, { ...pilot.input, actions: pilot.actions.splice(0) });
                 }
             }
             simulation.step(STEP_MS / 1000, inputs);

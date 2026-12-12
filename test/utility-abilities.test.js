@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { Player } from '../entities/player.js';
 import { Projectile } from '../entities/projectile.js';
 import { SpaceDebris } from '../entities/hazards.js';
+import { Camera } from '../camera.js';
 import { Game, GAME_MODE } from '../game.js';
+import { createPilotInput, KEYBOARD_PILOT_ACTIONS } from '../pilot-input.js';
 import { WORLD_WIDTH } from '../world_config.js';
 
 const own = (player, utility) => {
@@ -258,7 +260,7 @@ test('Tab is suppressed and held only during gameplay outside editable fields', 
     const player = new Player(0, 0);
     const game = Object.assign(Object.create(Game.prototype), {
         gameState: GAME_MODE.EXPERIMENTAL, keys: {}, players: [player], canvas: element,
-        audio: { unlock() {} }, resetMouseLockInput() {}
+        audio: { unlock() {} }, mouse: {}, pilotInput: createPilotInput()
     });
     game.bindEvents();
 
@@ -293,11 +295,23 @@ test('Tab is suppressed and held only during gameplay outside editable fields', 
     assert.equal(pressTab(), true);
     game.updateHeldUtilityIntents(player);
     assert.equal(player.scrapMagnetActive, true);
+    for (const code of ['KeyW', 'KeyE']) handlers.get('keydown')({ code, preventDefault() {} });
+    assert.equal(game.keys.KeyW, true);
+    game.mouse.clicked = true;
+    player.beginAimLock({ x: 100, y: 0 }, 'mouse');
     handlers.get('blur')();
-    assert.equal(game.keys.Tab, false);
+    assert.equal(Boolean(game.keys.Tab), false);
+    assert.equal(Boolean(game.keys.KeyW), false);
+    assert.equal(game.mouse.clicked, false);
+    assert.equal(player.lockedAimTarget, null);
     assert.equal(player.scrapMagnetActive, false);
+    assert.deepEqual(game.pilotInput.takeActions(), []);
+    assert.equal(pressTab(undefined, true), false);
+    handlers.get('focus')();
     assert.equal(pressTab(undefined, true), true);
-    assert.equal(game.keys.Tab, false);
+    assert.equal(Boolean(game.keys.Tab), false);
+    assert.equal(pressTab(), true);
+    assert.equal(game.keys.Tab, true);
 });
 
 const xboxPad = (...pressed) => ({
@@ -327,14 +341,16 @@ test('Xbox RB and Y hold Scrap Magnet and Beam Hook while RT can fire', () => {
 });
 
 function adventureControllerGame(player) {
-    player.controlMode = 'GAMEPAD';
     player.roomId = 'combat';
+    const camera = new Camera();
+    camera.follow(player);
     return Object.assign(Object.create(Game.prototype), {
         gameState: GAME_MODE.EXPERIMENTAL,
         players: [player], projectiles: [], asteroids: [], hazards: [], vfx: [],
         experimentalRooms: [{ id: player.roomId, roomNumber: 1 }],
-        keys: {}, mouse: {}, touch: { movement: {}, aim: {} },
-        camera: { useDirectWorld() {}, follow() {} },
+        keys: {}, mouse: { x: 960, y: 540 }, touch: Game.prototype.createTouchInputState(),
+        pilotInput: createPilotInput(),
+        camera,
         audio: { setGameplayMusicMix() {} },
         getGamepads() { return [this.pad]; },
         getActiveCameras: () => [],
@@ -366,6 +382,8 @@ test('Adventure X and RT share the current frame launch heading', t => {
         const target = new Player(700, 540, 3);
         Object.assign(target, { roomId: player.roomId, spawnImmunityTimer: 0 });
         game.players.push(target);
+        game.pad = { ...xboxPad(), axes: [0, 0, 0, 0] };
+        game.update(0);
         game.pad = { ...xboxPad(...buttons), axes };
         launches.length = 0;
         game.update(0.01);
@@ -420,6 +438,9 @@ test('Xbox X, LB, and B use missile ammo and utility activation on press edges',
     assert.deepEqual([player.missileAmmo, player.emergencyBrakeActive], [2, false]);
     update(null);
     update(xboxPad(2));
+    assert.equal(player.missileAmmo, 2, 'reconnection does not turn a held X into a fresh press');
+    update(xboxPad());
+    update(xboxPad(2));
     assert.equal(player.missileAmmo, 1);
     update(xboxPad(1));
     assert.ok(player.boostTimer > 0);
@@ -455,19 +476,110 @@ test('menus suppress controller utilities and consume one-shot edges until relea
 
 test('Xbox D-pad Up, Left, and Right dispatch the shared utility paths on press edges', t => {
     const player = new Player(0, 0);
-    const game = Object.assign(Object.create(Game.prototype), { gameState: GAME_MODE.EXPERIMENTAL });
+    const game = adventureControllerGame(player);
     const activate = t.mock.method(Game.prototype, 'activateUtilityIntent', () => {});
     const pad = xboxPad(0, 12, 13, 14, 15);
+    const update = nextPad => {
+        game.pad = nextPad;
+        game.update(0);
+    };
     game.isShopMenuOpen = true;
-    game.updateGamepadUtilityIntents(player, pad);
+    update(pad);
     game.isShopMenuOpen = false;
-    game.updateGamepadUtilityIntents(player, pad);
+    update(pad);
     assert.equal(activate.mock.callCount(), 0);
 
-    game.updateGamepadUtilityIntents(player, xboxPad());
-    game.updateGamepadUtilityIntents(player, pad);
-    game.updateGamepadUtilityIntents(player, pad);
+    update(xboxPad());
+    update(pad);
+    update(pad);
     assert.deepEqual(activate.mock.calls.map(call => call.arguments), [
         [player, 'Digit2'], [player, 'Digit3'], [player, 'Digit4']
     ]);
+});
+
+test('Adventure combines mouse and controller fire, Scrap Magnet, and Beam Hook through release', t => {
+    const player = own(new Player(500, 500), 'Beam Hook');
+    const game = adventureControllerGame(player);
+    const target = new Player(700, 500, 3);
+    target.roomId = player.roomId;
+    game.players.push(target);
+    player.beginAimLock(target, 'mouse');
+    player.spawnImmunityTimer = 0;
+    const fire = t.mock.method(game, 'handleFire');
+    const update = (keyboardMouse, controller) => {
+        game.mouse.clicked = keyboardMouse;
+        Object.assign(game.keys, { Tab: keyboardMouse, Digit1: keyboardMouse });
+        game.pad = controller ? xboxPad(3, 5, 7) : xboxPad();
+        game.update(0.01);
+    };
+    const assertHeld = count => {
+        assert.equal(fire.mock.callCount(), count);
+        assert.equal(player.scrapMagnetActive, true);
+        assert.equal(player.beamHookTarget, target);
+    };
+
+    update(true, true);
+    assertHeld(1);
+    update(true, true);
+    assertHeld(1);
+    assert.equal(game.projectiles.length, 1);
+
+    player.shotTimer = 0;
+    update(false, true);
+    assertHeld(2);
+    player.shotTimer = 0;
+    update(true, false);
+    assertHeld(3);
+
+    player.shotTimer = 0;
+    update(false, false);
+    assert.equal(fire.mock.callCount(), 3);
+    assert.equal(player.scrapMagnetActive, false);
+    assert.equal(player.beamHookTarget, null);
+});
+
+test('Adventure dispatches a simultaneous keyboard and pad press once per gameplay action', t => {
+    const player = own(new Player(500, 500), 'Emergency Break');
+    Object.assign(player, { spawnImmunityTimer: 0, missileLevel: 2, missileAmmo: 2, vx: 100 });
+    const game = adventureControllerGame(player);
+    const missile = t.mock.method(game, 'handleMissileFire');
+    const activate = t.mock.method(game, 'activateUtilityIntent');
+    const pressKeys = () => {
+        game.pilotInput.queue(KEYBOARD_PILOT_ACTIONS.KeyE);
+        game.pilotInput.queue(KEYBOARD_PILOT_ACTIONS.KeyQ);
+    };
+
+    pressKeys();
+    game.pad = xboxPad(2, 4);
+    game.update(0.01);
+    assert.equal(missile.mock.callCount(), 1);
+    assert.deepEqual(activate.mock.calls.map(call => call.arguments), [[player, 'KeyQ']]);
+    assert.equal(player.missileAmmo, 1);
+
+    player.missileShotTimer = 0;
+    game.update(0.01);
+    assert.equal(missile.mock.callCount(), 1);
+    assert.equal(activate.mock.callCount(), 1);
+
+    pressKeys();
+    game.update(0.01);
+    assert.equal(missile.mock.callCount(), 2);
+    assert.equal(activate.mock.callCount(), 2);
+    assert.equal(player.missileAmmo, 0);
+});
+
+test('Adventure keeps the existing Emergency Brake response to stick and keyboard thrust', () => {
+    const player = own(new Player(500, 500), 'Emergency Break');
+    player.vx = 100;
+    const game = adventureControllerGame(player);
+    game.pad = { ...xboxPad(4), axes: [1, 0, 0, 0] };
+    game.update(0.01);
+    assert.equal(player.emergencyBrakeActive, true);
+    assert.ok(player.vx < 100);
+
+    const brakedSpeed = player.vx;
+    game.keys.KeyD = true;
+    game.update(0.01);
+    assert.equal(player.emergencyBrakeActive, false);
+    assert.ok(player.vx > brakedSpeed);
 });

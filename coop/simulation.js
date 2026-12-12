@@ -57,7 +57,9 @@ export function createCoopSimulation({ now } = {}) {
         clearPilotInput(id) {
             const pilot = activePilots.get(id);
             if (!pilot) return;
-            pilot.resetControllerAimLock(true);
+            game.coopInputs?.delete(id);
+            pilot.resetAimLockInput();
+            pilot.isThrusting = false;
             game.updateHeldUtilityIntents(pilot, null, {});
         },
         maintainWorld() {

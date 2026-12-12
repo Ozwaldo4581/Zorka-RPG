@@ -119,6 +119,7 @@ export class Player {
         this.experimentalSpecterRecoveryTarget = null;
         this.experimentalSpecterWanderTimer = 0;
         this.lockedAimTarget = null;
+        this.aimLockSource = null;
         this.controllerAimLockPhase = 'ARMED';
         this.faceButtonState = [false, false, false, false];
         
@@ -607,7 +608,7 @@ export class Player {
     }
 
     resetTransientLifeState() {
-        this.resetControllerAimLock(true);
+        this.resetAimLockInput();
         this.isDead = false;
         this.respawnTimer = 0;
         this.vx = 0;
@@ -725,13 +726,20 @@ export class Player {
         this.shieldRechargeTimer = 0;
     }
 
-    clearAimLock() {
+    clearAimLock(source) {
+        if (source !== undefined && source !== this.aimLockSource) return;
         this.lockedAimTarget = null;
+        this.aimLockSource = null;
         this.npcTacticalLockTimer = 0;
     }
 
-    resetControllerAimLock(requireRelease = false) {
+    resetAimLockInput() {
         this.clearAimLock();
+        this.controllerAimLockPhase = 'AWAITING_RELEASE';
+    }
+
+    resetControllerAimLock(requireRelease = false) {
+        this.clearAimLock('controller');
         this.controllerAimLockPhase = requireRelease ? 'AWAITING_RELEASE' : 'ARMED';
     }
 
@@ -742,7 +750,6 @@ export class Player {
         }
 
         if (value >= acquireThreshold && this.controllerAimLockPhase === 'ARMED') {
-            this.clearAimLock();
             this.controllerAimLockPhase = 'SEARCHING';
         }
 
@@ -750,7 +757,9 @@ export class Player {
     }
 
     acquireControllerAimLock(target) {
-        if (this.beginAimLock(target)) this.controllerAimLockPhase = 'ACQUIRED';
+        if (this.controllerAimLockPhase === 'SEARCHING' && this.beginAimLock(target, 'controller')) {
+            this.controllerAimLockPhase = 'ACQUIRED';
+        }
     }
 
     getControllerAimDirection(gamepad, deadzone = 0.15) {
@@ -765,9 +774,13 @@ export class Player {
         return this.lockedAimTarget !== null;
     }
 
-    beginAimLock(target) {
+    beginAimLock(target, source = null) {
         if (!target) return false;
         this.lockedAimTarget = target;
+        this.aimLockSource = source;
+        if (source && source !== 'controller' && this.controllerAimLockPhase === 'SEARCHING') {
+            this.controllerAimLockPhase = 'AWAITING_RELEASE';
+        }
         return true;
     }
 
@@ -1011,7 +1024,7 @@ export class Player {
     } = {}) {
         this.updateDamagePulses(dt);
         if (this.isDead) {
-            this.resetControllerAimLock(true);
+            this.resetAimLockInput();
             return;
         }
 
@@ -1043,16 +1056,16 @@ export class Player {
         this.shouldFire = false;
         this.isThrusting = false;
 
-        // Handle Gamepad Input
+        // Supported Adventure routes supply a resolved pilot intent.
         let gp = null;
-        if (this.id === 1) {
+        if (!pilotIntent && this.id === 1) {
             const gamepadsList = Array.from(gamepads).filter(g => g !== null);
             if (this.controlMode === 'GAMEPAD' && gamepadsList.length > 0) {
                 // P1 always takes Pad 0 whenever GAMEPAD mode is selected/forced,
                 // in Solo and PVP (split-screen), even with only 1 pad connected.
                 gp = gamepadsList[0];
             }
-        } else if (this.id === 2) {
+        } else if (!pilotIntent && this.id === 2) {
             // P2 is always Gamepad-only, and must use a DIFFERENT physical controller than P1
             const gamepadsList = Array.from(gamepads).filter(g => g !== null);
             const p1 = others.find(p => p.id === 1);
@@ -1070,18 +1083,24 @@ export class Player {
                 worldRules, isNPCTargetCandidate, { usesNPCCombatPatterns, isAimTargetValid }
             );
         } else if (pilotIntent) {
-            if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap) && Number.isFinite(pilotIntent.aim)) {
+            const hasLock = this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap);
+            if (!hasLock && Number.isFinite(pilotIntent.aim)) {
                 this.rotation = pilotIntent.aim + Math.PI / 2;
             }
             const x = pilotIntent.strafe || 0;
             const y = pilotIntent.forward || 0;
-            if (x || y) {
+            if (pilotIntent.cancelBrake ?? (!pilotIntent.touch && (x !== 0 || y !== 0))) {
                 this.emergencyBrakeActive = false;
+            }
+            if (x || y) {
                 const force = pilotIntent.touch
                     ? this.getDirectionalThrust(x, y) : this.getMovementThrust(x, y, pilotIntent.axes);
                 fx = force.x;
                 fy = force.y;
                 this.isThrusting = true;
+            }
+            if (!hasLock && Number.isFinite(pilotIntent.touchAim)) {
+                this.rotation = pilotIntent.touchAim + Math.PI / 2;
             }
         } else if (this.id === 1) {
             // Player 1: Controller OR Keyboard
@@ -1117,7 +1136,8 @@ export class Player {
                 // If split screen, anchor is at 1/4 width (center of left half)
                 const anchorX = isSplitScreen ? (DESIGN_WIDTH / 4) : (DESIGN_WIDTH / 2);
 
-                if (!touchIntent?.preserveAimLock && (mouse.m2Released || !mouse.m2Held)) this.clearAimLock();
+                if (!touchIntent?.preserveAimLock && (mouse.m2Released || !mouse.m2Held)
+                    && (this.aimLockSource === null || this.aimLockSource === 'mouse')) this.clearAimLock();
 
                 if (!this.updateAimLockFacing(isAimTargetValid, worldRules?.wrap)) {
                     const dx = mouse.x - anchorX;
@@ -1150,8 +1170,8 @@ export class Player {
                 this.isThrusting = touchIntent.moveX !== 0 || touchIntent.moveY !== 0;
             }
             if (touchIntent?.aimActive && (touchIntent.aimX !== 0 || touchIntent.aimY !== 0)) {
-                this.clearAimLock();
-                this.rotation = Math.atan2(touchIntent.aimY, touchIntent.aimX) + Math.PI / 2;
+                if (this.aimLockSource === null || this.aimLockSource === 'touch') this.clearAimLock();
+                if (!this.aimLockActive) this.rotation = Math.atan2(touchIntent.aimY, touchIntent.aimX) + Math.PI / 2;
             }
             this.shouldFire = Boolean(touchIntent?.fireHeld);
         } else if (this.id === 2) {

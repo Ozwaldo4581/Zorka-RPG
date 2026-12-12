@@ -117,7 +117,7 @@ export class HUD {
     }
 
     getLevelUpgradeAt(x, y, players, isSplitScreen = false) {
-        const player = players?.find(candidate => candidate.id === 1 && !candidate.isNPC && candidate.controlMode !== 'GAMEPAD');
+        const player = players?.find(candidate => candidate.id === 1 && !candidate.isNPC);
         if (!player || player.isDead || player.pendingLevelUps <= 0) return null;
         const centerX = isSplitScreen ? 650 : 1920 / 2;
         const box = this.getLevelUpgradeBoxes(centerX, 74).find(candidate =>

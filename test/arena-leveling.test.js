@@ -128,7 +128,7 @@ test('NPC capsule bonuses derive from authoritative level minus three', () => {
 
 test('standard match composition starts humans at level 0 and NPCs at level 1', () => {
     const makeGame = () => ({
-        players: [], p1ControlMode: 'KEYBOARD', botAggressionLevel: 3,
+        players: [], botAggressionLevel: 3,
         configurePlayerShields() {}, resetMouseLockInput() {}
     });
     const solo = makeGame();

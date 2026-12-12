@@ -10,13 +10,13 @@ Arcade, Arena and Local PvP artwork is noninteractive. Do not wire old routes ba
 
 ## Input → movement and weapons
 
-Keyboard/mouse, controller and touch → Game input coordination → normalized Player intent → `Player.update()` / movement and aim → stateless physics and world constraints → canonical position/velocity → camera, HUD, audio and rendering.
+Keyboard/mouse, the assigned controller and touch → Game input coordination → `pilot-input.js` selects movement and manual aim independently, combines held actions, and collects new presses by action → normalized Player intent → `Player.update()` → stateless physics and world constraints → canonical position/velocity → camera, HUD, audio and rendering.
 
-Aim intent → Game acquires and validates the target → Player faces the valid target before computing direction-relative thrust. Without a valid lock, Player uses manual aim. Absolute thrust uses world axes. Adventure refreshes the locked bearing after contacts and area updates.
+Ordered lock requests → Game applies the requesting source’s acquisition geometry and validates eligible targets → Player stores the target, its source, and LT rearm state. Only the owner’s release clears the live lock. A successful fresh request can replace it, and a miss preserves it. The validated target controls facing before direction-relative thrust and weapon emission. When unlocked, Player uses the resolved manual aim. Absolute thrust uses world axes. Adventure refreshes the locked bearing after contacts and area updates.
 
-Held primary intent → `Game.handleFire()` → `Player.fire()` → Player-owned eligibility/clip/timer → canonical projectile insertion → `Projectile` flight → area-aware wall/collision checks → authoritative Game outcome. Manual E Missile intent → Game missile dispatch → `Player.fireMissile()` → independent unlock/ammo/shot/reload eligibility → projectile insertion. Manual reload routes to the requested living human's eligible channels. Projectile homing reads the owning player's valid lock; Missile fallback remains projectile-owned. HUD reads ammo and timers, not a separate timer system.
+Combined held primary intent → `Game.handleFire()` → `Player.fire()` → Player-owned eligibility/clip/timer → canonical projectile insertion → `Projectile` flight → area-aware wall/collision checks → authoritative Game outcome. A collected E or X press requests the Missile channel once per update through `Player.fireMissile()` and its independent unlock, ammo, shot and reload checks. Manual reload routes to the requested living human’s eligible channels. Projectile homing reads the owning player’s valid lock, and Missile fallback remains projectile-owned. HUD reads Player’s ammo and timers.
 
-On blur, visibility change, modal transition or death, use existing input/lock reset paths as applicable. For browser-default suppression, preserve the original events for game handlers; do not accidentally prevent text editing or install duplicate global listeners.
+Pause, modal and shop transitions, blur, visibility loss, death and session changes clear stale gameplay input and locks for the affected pilot. Controller loss clears the assigned controller’s input and owned lock while keyboard and mouse remain available. Resets track held controls for rearm before a new gameplay press. Editable fields keep native editing and navigation.
 
 ## World → areas → entities
 
@@ -42,7 +42,7 @@ Confirmed damage drives combat music state; player health drives critical feedba
 
 Pilot in the Sector 1 shop radius → open the shared overlay → choose a tab and submit an action → Game verifies position, eligibility, and Scrap → update Player progression → save the solo profile or project the new state in the co-op snapshot. The world continues to advance while the overlay consumes the shopper's controls.
 
-Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets/world as required → derived feedback. Keep cooldowns and ownership consistent through death; for Scrap Magnet, holding **Tab** during gameplay sets Player’s held intent. Game redirects eligible debris within Player’s 13-length range while primary fire remains available, then normal pickup handles collection. Standard Xbox **RB** holds the same intent, and **Y** holds Beam Hook against the current aim lock. The held inputs clear on release. Menus take priority over controller utility input. Menus and editable fields retain normal Tab navigation.
+Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets and world as required → derived feedback. Keep cooldowns and ownership consistent through death. **Tab** or Xbox **RB** holds Scrap Magnet while Game redirects eligible debris within Player’s 13-length range, then normal pickup handles collection. **1** or Xbox **Y** holds Beam Hook against the current aim lock. Either input maintains its action when the other is released. Primary fire remains available alongside the utilities. Menus and editable fields retain normal Tab navigation.
 
 ## Human death → recovery → persistence
 
@@ -60,7 +60,8 @@ Game coordinates `Player.getPersistentProgressionSnapshot()` plus legacy compati
 | Topology and ordinary population | `adventure-runtime.test.js`, `open-world-topology.test.js`, `regional-population.test.js`, `spatial-hash.test.js` |
 | Personal shortcut access, presentation and resume | `open-world-topology.test.js`, `coop.test.js` |
 | BBG anchors, scaling, rewards, cooldown and co-op synchronization | `bbg-encounter.test.js` |
-| Movement, touch and aim locks | `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
+| Movement, touch and aim locks | `pilot-input.test.js`, `movement-axis-option.test.js`, `rpg-shared-mechanics.test.js`, `touch-controls.test.js`, `controller-aim-lock.test.js` |
+| Co-op mixed input collection, lock edges and presentation | `coop-client.test.js`, `coop.test.js` |
 | Ordinary NPC attack patterns, temporary locks and faction combat | `npc-combat.test.js`, `enemy-factions.test.js`, `coop.test.js` |
 | Weapon cadence, ammo and missile outcomes | `rpg-shared-mechanics.test.js`, `ammo-hud.test.js`, `missile-cadence-speed.test.js`, `missile-chain-reactions.test.js` |
 | Economy and persistence | `adventure-shop.test.js`, `rpg-scrap-orbits.test.js`, `rpg-save-toast-damage.test.js` |
@@ -72,8 +73,8 @@ Test filenames may retain historical terminology. Inspect actual assertions and 
 
 ## Private co-op authority
 
-Browser control intent → `coop/transport.js` validates admission, connection ownership and input → `coop/simulation.js` supplies input to Adventure's canonical `Game.update()` → authoritative locks, ship rotation, collision, rewards, room and respawn state → tick-numbered snapshot scoped to the recipient → browser tactical view and personal HUD. Hydrated locks suppress local manual aim previews.
+Browser resolved intent and source-specific lock edges → `coop/transport.js` validates admission, connection ownership and input and retains the order of queued actions → `coop/simulation.js` supplies each pilot’s input to Adventure’s canonical `Game.update()` → authoritative locks, ship rotation, collision, rewards, room and respawn state → tick-numbered snapshot scoped to the recipient → browser tactical view and personal HUD. Hydrated locks suppress local manual aim previews. An input timeout or connection loss clears the affected pilot’s transient input and locks.
 
-Large relevant snapshots → protocol v7 shares common record fields and repeated strings when that encoding fits fewer bytes → browser expands the records before applying the snapshot. A cumulative acknowledgement also releases presentation events through the acknowledged frame's event cursor. The transport retains its four-frame, 256 KiB in-flight window and 128 KiB per-frame limit.
+Large relevant snapshots → protocol v8 shares common record fields and repeated strings when that encoding fits fewer bytes → browser expands the records before applying the snapshot. A cumulative acknowledgement also releases presentation events through the acknowledged frame’s event cursor. The transport retains its four-frame, 256 KiB in-flight window and 128 KiB per-frame limit.
 
 A resume credential follows its original pilot through a 30-second seat reservation. Expired seats free capacity and remove their ship and camera. In-flight shots retain the original owner object and award XP to it when eligible. Expired pilot progression becomes inaccessible after their final surviving references are gone. Existing recovery Specters retain ordinary pickup eligibility and expire on simulation time. With no connected pilot the host clears the physics step accumulator. Seat expiry, ordinary NPC respawns and the BBG deadline continue. The client replaces its local view on each snapshot and hydrates off-area entity references without adding them to render indexes.

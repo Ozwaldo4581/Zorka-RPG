@@ -6,6 +6,49 @@ import { Game } from '../game.js';
 
 const gameSource = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
 
+test('Options exposes movement axes without an exclusive device control', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    assert.match(html, /<h2>MOVEMENT AXES<\/h2>/);
+    assert.match(html, /aria-label="Movement axes"/);
+    assert.doesNotMatch(html, /ENABLE GAMEPAD|main-gamepad-enabled|p1-(?:keyboard|gamepad)-btn/);
+});
+
+test('gamepad polling handles missing or denied browser support and skips the headless host', t => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    t.after(() => {
+        if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+        else delete globalThis.navigator;
+    });
+    const browser = {};
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: browser });
+    const getGamepads = Game.prototype.getGamepads;
+    assert.deepEqual(getGamepads.call({}), []);
+    browser.getGamepads = () => { throw new DOMException('Not permitted', 'SecurityError'); };
+    assert.deepEqual(getGamepads.call({}), []);
+    const firstPad = { index: 1 };
+    browser.getGamepads = () => [null, firstPad, { index: 2, connected: false }];
+    assert.deepEqual(getGamepads.call({}), [firstPad]);
+    browser.getGamepads = () => assert.fail('headless mode does not poll browser input');
+    assert.deepEqual(getGamepads.call({ headless: true }), []);
+});
+
+test('controller shop and pause buttons require release after reconnect', () => {
+    const game = { menuControllerButtons: new Map() };
+    const pad = { id: 'Xbox', index: 0, buttons: Array.from({ length: 10 }, () => ({ pressed: false })) };
+    const press = (button, source = pad) => Game.prototype.readControllerMenuPress.call(game, source, button);
+    for (const button of [0, 9]) {
+        assert.equal(press(button), false);
+        pad.buttons[button].pressed = true;
+        assert.equal(press(button), true);
+        assert.equal(press(button, null), false);
+        assert.equal(press(button), false);
+        pad.buttons[button].pressed = false;
+        assert.equal(press(button), false);
+        pad.buttons[button].pressed = true;
+        assert.equal(press(button), true);
+    }
+});
+
 test('active asset loading has no dependency on removed Adventure constants', async () => {
     const loaded = [];
     const game = {
@@ -80,8 +123,8 @@ test('browser startup protects game surfaces and preserves native editor context
         addEventListener(type, listener, options);
     };
     class BrowserElement {
-        constructor(selector) { this.selector = selector; }
-        closest(selectors) { return selectors.split(', ').includes(this.selector) ? this : null; }
+        constructor(...ancestry) { this.ancestry = ancestry; }
+        closest(selectors) { return selectors.split(', ').some(selector => this.ancestry.includes(selector)) ? this : null; }
     }
     Object.assign(globalThis, { document: browserDocument, window: new EventTarget(), Element: BrowserElement });
     try {
@@ -95,16 +138,17 @@ test('browser startup protects game surfaces and preserves native editor context
         };
 
         assert.equal(dispatch('contextmenu', new BrowserElement('canvas')), true);
-        assert.equal(dispatch('contextmenu', browserDocument), true);
+        assert.equal(dispatch('contextmenu', browserDocument), false);
         for (const selector of [
             'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])',
             '[role="textbox"]', '[data-allow-browser-context-menu]'
         ]) {
-            const element = new BrowserElement(selector);
+            const element = new BrowserElement(selector, '#menu-overlay');
             assert.equal(dispatch('contextmenu', element), false, selector);
-            assert.equal(dispatch('dragstart', element), true, selector);
+            assert.equal(dispatch('dragstart', element), false, selector);
         }
-        assert.equal(dispatch('dragstart', new BrowserElement('img')), true);
+        assert.equal(dispatch('dragstart', new BrowserElement('img', '#menu-overlay')), true);
+        assert.equal(dispatch('dragstart', new BrowserElement('img')), false);
     } finally {
         Object.assign(console, { warn, error });
         for (const [name, descriptor] of [
