@@ -140,28 +140,35 @@ test('co-op combines held actions and collects one edge per semantic press', t =
     flight.keyDown('Tab');
     flight.keyDown('Digit1');
     flight.keyDown('KeyE');
+    flight.keyDown('KeyQ');
     flight.press(2);
     flight.press(3);
+    flight.press(4);
     flight.press(5);
     flight.press(7);
     const packets = poll();
-    assert.deepEqual(packets.map(({ action }) => action), ['fire-press', 'missile']);
+    assert.deepEqual(packets.map(({ action }) => action), ['fire-press', 'missile', 'ability:KeyQ']);
     assert.ok(packets.every(({ fire, magnet, hook }) => fire && magnet && hook));
     flight.mouseUp(0);
     flight.keyUp('Tab');
     flight.keyUp('Digit1');
     flight.keyDown('KeyE', true);
+    flight.keyDown('KeyQ', true);
     let packet = poll()[0];
     assert.equal(packet.action, undefined);
     assert.equal(packet.fire && packet.magnet && packet.hook, true);
     flight.press(2, 0);
     flight.press(3, 0);
+    flight.press(4, 0);
     flight.press(5, 0);
     flight.press(7, 0);
+    flight.keyUp('KeyQ');
     packet = poll()[0];
     assert.deepEqual([packet.fire, packet.magnet, packet.hook], [false, false, false]);
     flight.press(2);
     assert.equal(poll()[0].action, 'missile');
+    flight.press(4);
+    assert.equal(poll()[0].action, 'ability:KeyQ');
 });
 
 test('co-op sends ordered lock edges with separate directions and rearms after controller loss', t => {

@@ -32,7 +32,7 @@ Sector 9 world initialization → one formation of seven fixed level-40 defender
 
 Collision or valid attack → `Game.hitTarget()` / `resolvePlayerDamage()` → spawn protection/shield/HP outcome → confirmed death if eligible → clear invalid aim locks, resolve reward exactly once and remove or schedule respawn → reconcile canonical state and indexes → persistent progression snapshot as appropriate → VFX/HUD/audio.
 
-Game evaluates each ordinary NPC and human pair by current ship color. Hostile targeting, owned missile lock eligibility, and authoritative damage use that relationship. Owned attacks skip friendly ship contacts. Eligible shield or hull damage to a surviving defensive Spraak reports the combat participant to the Spraak, which permanently changes its disposition and retaliates when the attacker is still a valid target.
+Game compares ordinary NPCs to each human by ship color. An ordinary NPC pair can fight when at least one pilot matches exactly one NPC’s color. In co-op, Game uses all pilots on the retained host roster, including pilots in other rooms, pilots awaiting respawn, and disconnected pilots with reserved seats. Target acquisition and lock revalidation apply the faction rule alongside live target checks. Owned attacks pass through ships protected by the faction rule. Damage resolves the originating combat participant before applying the relationship to direct hits or explosions. Eligible shield or hull damage to a surviving defensive Spraak reports the combat participant to the Spraak, which permanently changes its disposition and retaliates when the attacker is still a valid target.
 
 Area-local ship candidates → Game validates hostile targets → Player chooses NPC movement and any temporary lock → Game revalidates lock eligibility and refreshes facing for weapon emission → the projectile tracks its own owner's live lock. Co-op snapshots carry existing target and rotation fields.
 
@@ -41,6 +41,8 @@ Confirmed damage drives combat music state; player health drives critical feedba
 ## Economy → purchases → progression
 
 Pilot in the Sector 1 shop radius → open the shared overlay → choose a tab and submit an action → Game verifies position, eligibility, and Scrap → update Player progression → save the solo profile or project the new state in the co-op snapshot. The world continues to advance while the overlay consumes the shopper's controls.
+
+Emergency Brake is a starting ability through `Player.ownsUtility()`. The HUD uses that query for fresh and restored pilots. A **Q** or Xbox **LB** press enters the shared action path once per update, then Player applies braking until the existing stop or reset condition. The Utility Store omits Emergency Brake and Game rejects purchase requests for it. Legacy purchase data remains available to progression snapshots.
 
 Utility input → Game/Player eligibility and intent → ability-specific Player state and Game interaction with targets and world as required → derived feedback. Keep cooldowns and ownership consistent through death. **Tab** or Xbox **RB** holds Scrap Magnet while Game redirects eligible debris within Player’s 13-length range, then normal pickup handles collection. **1** or Xbox **Y** holds Beam Hook against the current aim lock. Either input maintains its action when the other is released. Primary fire remains available alongside the utilities. Menus and editable fields retain normal Tab navigation.
 

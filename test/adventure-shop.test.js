@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { Player } from '../entities/player.js';
 import { Game, GAME_MODE, ADVENTURE_WEAPON_CATALOG, ADVENTURE_UTILITY_CATALOG,
     SHIP_MODIFICATION_PRICE, SHIP_MODIFICATION_IDS, SHIP_MODIFICATION_CAPS, getNPCCapsuleRewardCount } from '../game.js';
+import { ExperimentalProfileStore } from '../persistence/experimental_profiles.js';
 import { ADVENTURE_SHOP, createExperimentalOpenWorldAreas } from '../world/experimental_rooms.js';
 
 const areas = createExperimentalOpenWorldAreas(9600, 5400);
@@ -18,7 +19,8 @@ test('Shop DOM keeps purchases separate from its eligible primary selector', () 
         ['weapons', 'utilities', 'modifications']);
     assert.deepEqual([...html.matchAll(/data-shop-select-weapon="([^"]+)"/g)].map(match => match[1]),
         ['Ballistic', 'Antigun', 'Doublegun', 'Laser', 'Orb', 'Ghost']);
-    assert.equal((html.match(/data-shop-utility=/g) || []).length, 6);
+    assert.deepEqual([...html.matchAll(/data-shop-utility="([^"]+)"/g)].map(match => match[1]),
+        ADVENTURE_UTILITY_CATALOG.map(({ id }) => id));
     assert.equal((html.match(/data-ship-modification=/g) || []).length, 9);
     assert.doesNotMatch(html, /btn-buy-round|data-coop-shop/);
 });
@@ -126,8 +128,8 @@ test('Modify Ship Player helpers reach requested scaling and persist their sourc
 
 test('Utility catalog prices are authoritative and purchases are atomic one-time unlocks', () => {
     assert.deepEqual(ADVENTURE_UTILITY_CATALOG.map(({ id, price, input }) => [id, price, input]), [
-        ['Boost', 500, 'Spacebar'], ['Emergency Break', 500, 'Q'],
-        ['Beam Hook', 1000, '1'], ['Phase Shifter', 5000, '2'], ["4d Jacob's Ladder", 5000, '3'],
+        ['Boost', 500, 'Spacebar'], ['Beam Hook', 1000, '1'],
+        ['Phase Shifter', 5000, '2'], ["4d Jacob's Ladder", 5000, '3'],
         ['1/100 Black Hole', 10000, '4']
     ]);
     const player = new Player(ADVENTURE_SHOP.x, ADVENTURE_SHOP.y, 1);
@@ -139,6 +141,8 @@ test('Utility catalog prices are authoritative and purchases are atomic one-time
     player.scrap = 10500;
     assert.equal(Game.prototype.getUtilityShopOffer.call(game, player, 'Scrap Magnet'), null);
     assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Scrap Magnet'), false);
+    assert.equal(Game.prototype.getUtilityShopOffer.call(game, player, 'Emergency Break'), null);
+    assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Emergency Break'), false);
     assert.equal(player.scrap, 10500);
     assert.equal(Game.prototype.handleUtilityShopIntent.call(game, 'Boost'), true);
     assert.deepEqual([player.scrap, player.ownsUtility('Boost')], [10000, true]);
@@ -347,5 +351,38 @@ test('Scrap Magnet is innate and preserves legacy purchase data through profile 
         const snapshot = player.getPersistentProgressionSnapshot();
         assert.equal(snapshot.scrap, 1200);
         assert.equal(snapshot.purchasedUtilities['Scrap Magnet'], purchased);
+    }
+});
+
+test('Emergency Brake remains innate through profile loads and preserves purchase history', () => {
+    const utilityId = 'Emergency Break';
+    const store = new ExperimentalProfileStore(null);
+    const progression = {
+        level: 5, totalXP: 2000, scrap: 1400, deaths: 2,
+        equippedPrimaryGun: 'Laser', weaponPurchaseTiers: { Laser: 1 },
+        shipUpgrades: { hullProtection: 1 }, unlockedShortcutIds: ['sector-1-to-4']
+    };
+    for (const [slot, purchased] of [undefined, false, true].entries()) {
+        store.createProfile(slot, `Pilot ${slot}`);
+        const purchasedUtilities = { Boost: true };
+        if (purchased !== undefined) purchasedUtilities[utilityId] = purchased;
+        store.updateProfile(slot, { ...progression, purchasedUtilities });
+
+        const player = new Player(0, 0);
+        player.applyPersistentProgression(store.getProfile(slot));
+        player.vx = 100;
+        assert.equal(player.ownsUtility(utilityId), true);
+        assert.equal(player.purchaseUtility(utilityId), false);
+        assert.equal(player.activateEmergencyBrake(), true);
+        assert.equal(player.emergencyBrakeActive, true);
+
+        store.updateProfile(slot, player.getPersistentProgressionSnapshot());
+        const saved = store.getProfile(slot);
+        assert.deepEqual([saved.level, saved.totalXP, saved.scrap, saved.deaths], [5, 2000, 1400, 2]);
+        assert.deepEqual([saved.equippedPrimaryGun, saved.weaponPurchaseTiers.Laser, saved.shipUpgrades.hullProtection],
+            ['Laser', 1, 1]);
+        assert.deepEqual(saved.unlockedShortcutIds, progression.unlockedShortcutIds);
+        assert.equal(saved.purchasedUtilities.Boost, true);
+        assert.equal(saved.purchasedUtilities[utilityId], purchased === true);
     }
 });
