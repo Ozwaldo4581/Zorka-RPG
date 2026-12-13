@@ -1,4 +1,5 @@
 import { DESIGN_HEIGHT, DESIGN_WIDTH } from '../world_config.js';
+import { SPRAAK_ENTITY_TYPE } from '../entities/spraak.js';
 
 const MAP_LINE_COLOR = '#00ffff';
 const GRID_DIVISIONS = 9;
@@ -43,10 +44,11 @@ function projectIntoFrame({ x, y, width, height }, bounds, padding) {
     const scale = Math.min((width - 2 * inset) / roomWidth, (height - 2 * inset) / roomHeight);
     const offsetX = x + (width - roomWidth * scale) / 2;
     const offsetY = y + (height - roomHeight * scale) / 2;
-    return position => ({
+    const project = position => ({
         x: offsetX + (position.x - bounds.left) * scale,
         y: offsetY + (position.y - bounds.top) * scale
     });
+    return { project, scale };
 }
 
 function drawFrame(ctx, { x, y, width, height }, appearance) {
@@ -93,6 +95,34 @@ function drawGeometry(ctx, project, appearance, areas, sealedDoors, lockedDoors)
     }
 }
 
+function drawDot(ctx, { x, y }, radius, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function drawLocalObjects(ctx, project, scale, { asteroids, hazards, isInRoom }) {
+    for (const asteroid of asteroids) {
+        if (!isInRoom(asteroid)) continue;
+        drawDot(ctx, project(asteroid), Math.max(1, asteroid.radius * scale), '#444');
+    }
+    for (const hazard of hazards) {
+        if (hazard.isDestroyed || !isInRoom(hazard)) continue;
+        drawDot(ctx, project(hazard), 2, '#888');
+    }
+}
+
+function drawOtherLocalShips(ctx, project, owner, { players, isInRoom }) {
+    for (const ship of players) {
+        if (ship === owner || ship.isDead || ship.isEliminated || ship.entityType === SPRAAK_ENTITY_TYPE
+            || !isInRoom(ship)) continue;
+        const fallback = ship.id === 1 ? MAP_LINE_COLOR : ship.id > 2 && !ship.isNPC ? '#ffffff' : '#ff00ff';
+        const color = ship.isExperimentalFleeingNPC ? '#ffffff' : ship.color || fallback;
+        drawDot(ctx, project(ship), LOCAL_MAP_APPEARANCE.playerRadius, color);
+    }
+}
+
 function drawMarkers(ctx, frame, project, appearance, areas, { owner, ownerPosition, shop }) {
     if (shop && areas.some(area => area.id === shop.roomId)) {
         const point = project(shop);
@@ -109,31 +139,34 @@ function drawMarkers(ctx, frame, project, appearance, areas, { owner, ownerPosit
     // Phase Shifter can take a ship beyond its assigned area's bounds.
     const x = Math.max(frame.x + radius, Math.min(frame.x + frame.width - radius, point.x));
     const y = Math.max(frame.y + radius, Math.min(frame.y + frame.height - radius, point.y));
-    ctx.fillStyle = owner.color || (owner.id === 1 ? MAP_LINE_COLOR : '#ff00ff');
+    drawDot(ctx, { x, y }, radius, owner.color || (owner.id === 1 ? MAP_LINE_COLOR : '#ff00ff'));
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
     ctx.stroke();
 }
 
-function drawMap(ctx, frame, appearance, bounds, areas, mapContext, { sealedDoors = [], lockedDoors = [] } = {}) {
+function drawMap(ctx, frame, appearance, bounds, areas, mapContext, {
+    sealedDoors = [], lockedDoors = [], localEntities = null
+} = {}) {
     ctx.save();
     drawFrame(ctx, frame, appearance);
     if (bounds) {
         ctx.beginPath();
         ctx.rect(frame.x, frame.y, frame.width, frame.height);
         ctx.clip();
-        const project = projectIntoFrame(frame, bounds, appearance.padding);
+        const { project, scale } = projectIntoFrame(frame, bounds, appearance.padding);
         drawGeometry(ctx, project, appearance, areas, sealedDoors, lockedDoors);
+        if (localEntities) {
+            drawLocalObjects(ctx, project, scale, localEntities);
+            drawOtherLocalShips(ctx, project, mapContext.owner, localEntities);
+        }
         drawMarkers(ctx, frame, project, appearance, areas, mapContext);
     }
     ctx.restore();
 }
 
-export function drawLocalNavigationMap(ctx, swapUI, mapContext) {
-    const { owner, rooms = [], doors = [] } = mapContext;
+export function drawLocalNavigationMap(ctx, swapUI, mapContext, players, asteroids) {
+    const { owner, rooms = [], doors = [], hazards = [] } = mapContext;
     const { width, height, screenInset } = LOCAL_MAP_APPEARANCE;
     const frame = {
         x: swapUI ? screenInset : DESIGN_WIDTH - width - screenInset,
@@ -142,9 +175,17 @@ export function drawLocalNavigationMap(ctx, swapUI, mapContext) {
         height
     };
     const area = rooms.find(candidate => candidate.id === owner?.roomId);
-    const lockedDoors = area ? doors.filter(door => door.shortcutId
-        && door.roomIds.includes(area.id) && !owner.unlockedShortcutIds?.has(door.shortcutId)) : [];
-    drawMap(ctx, frame, LOCAL_MAP_APPEARANCE, area?.bounds, area ? [area] : [], mapContext, { lockedDoors });
+    if (!area) {
+        drawMap(ctx, frame, LOCAL_MAP_APPEARANCE, null, [], mapContext);
+        return;
+    }
+    const lockedDoors = doors.filter(door => door.shortcutId
+        && door.roomIds.includes(area.id) && !owner.unlockedShortcutIds?.has(door.shortcutId));
+    const { left, right, top, bottom } = area.bounds;
+    const isInRoom = ({ roomId, x, y }) => roomId === area.id && x >= left && x <= right && y >= top && y <= bottom;
+    drawMap(ctx, frame, LOCAL_MAP_APPEARANCE, area.bounds, [area], mapContext, {
+        lockedDoors, localEntities: { players, asteroids, hazards, isInRoom }
+    });
 }
 
 export function drawWorldNavigationMap(ctx, mapContext, viewport) {

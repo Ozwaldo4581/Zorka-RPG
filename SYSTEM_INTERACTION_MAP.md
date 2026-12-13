@@ -32,7 +32,9 @@ Sector 9 world initialization → one formation of seven fixed level-40 defender
 
 ## Room entry → personal discovery → navigation maps
 
-Starter spawn or authoritative pilot room entry → Game records the canonical area ID on that pilot's Player → solo profile or recipient co-op snapshot carries the history → the shared renderer reads discovery and shortcut access to select world map geometry. Room membership selects the HUD minimap geometry. Both maps read the local pilot's position and color and draw static navigation geometry.
+Starter spawn or authoritative pilot room entry → Game records the canonical area ID on that pilot's Player → solo profile or recipient co-op snapshot carries the history → the shared renderer reads discovery and shortcut access to select world map geometry and draws the local pilot as its only entity indicator.
+
+Canonical room membership → HUD minimap selects the current room or hallway → the shared projection draws static navigation geometry and the local ship, other eligible ships, asteroids, and live hazards assigned to that area. Solo reads Game's collections. Co-op reads the collections hydrated from the recipient snapshot.
 
 **M** or **D-pad Down** on a gameplay press edge → local presentation toggles the centered world map. The overlay has no input capture. Solo and co-op keep flying and updating discovery with the overlay closed or open. D-pad Down continues to navigate menus where it already had a binding.
 
