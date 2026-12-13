@@ -1,6 +1,7 @@
 import { updateNewtonian, checkCollision, nearestWrappedDisplacement, closestPointOnSegment, getEmergencyBrakeForce } from '../physics.js';
 import { Projectile } from './projectile.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT } from '../world_config.js';
+import { SPRAAK_ENTITY_TYPE } from './entity_types.js';
 import { isVisibleForLifetimeWarning } from './lifetime_warning.js';
 import { normalizeExperimentalRoomIds, normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
 
@@ -1719,35 +1720,68 @@ export class Player {
         // Scaled 3x linearly to match the 9x9 world expansion (from 3x3).
         const aggressionRange = 900 + this.aggressionLevel * 900; // Level 1 = 1800, Level 5 = 5400
 
-        // Target selection priority:
-        // 1. Nearest alive player/NPC within aggression range
-        // 2. Nearest satellite or debris within aggression range (if no players found)
-        if (this.npcThinkTimer <= 0) {
-            this.npcThinkTimer = 0.5 + Math.random();
+        const isEligibleShip = other => other !== this && !other.isDead && !other.isEliminated
+            && other.isTargetable?.() !== false
+            && (!this.isSector9BBGEncounterNPC || !other.isNPC)
+            && (this.isSector9BBGEncounterNPC || !other.isSector9BBGEncounterNPC)
+            && (!worldRules?.usesRooms || other.roomId === this.roomId)
+            && (!isTargetCandidate || isTargetCandidate(other));
+        const distanceTo = target => Math.hypot(target.x - this.x, target.y - this.y);
+        const thinkDue = this.npcThinkTimer <= 0;
+        const currentPilot = this.npcTarget instanceof Player && !this.npcTarget.isNPC ? this.npcTarget : null;
+        const pilotOutsideRange = currentPilot !== null && distanceTo(currentPilot) > aggressionRange;
+        const canPursueSpraaks = worldRules?.usesRooms && !this.isExperimentalFleeingNPC
+            && !this.isSector9BBGEncounterNPC;
+        const hasSpraakCompetition = canPursueSpraaks && (!currentPilot || pilotOutsideRange || thinkDue)
+            && (currentTarget?.entityType === SPRAAK_ENTITY_TYPE || others.some(other =>
+                other.entityType === SPRAAK_ENTITY_TYPE && distanceTo(other) <= aggressionRange && isEligibleShip(other)
+            ));
+
+        // Evaluate pilot priority before the scheduled scan so an active Spraak chase can be interrupted.
+        let priorityPilot = null;
+        if (hasSpraakCompetition) {
+            if (currentPilot && !pilotOutsideRange) {
+                priorityPilot = currentPilot;
+            } else {
+                let nearestPilotDistance = Infinity;
+                for (const other of others) {
+                    if (!(other instanceof Player) || other.isNPC || !isEligibleShip(other)) continue;
+                    const distance = distanceTo(other);
+                    if (distance <= aggressionRange && distance < nearestPilotDistance) {
+                        priorityPilot = other;
+                        nearestPilotDistance = distance;
+                    }
+                }
+            }
+        }
+
+        const shouldSelectTarget = thinkDue || (hasSpraakCompetition && pilotOutsideRange);
+        if (shouldSelectTarget) this.npcThinkTimer = 0.5 + Math.random();
+        if (priorityPilot) {
+            if (priorityPilot !== this.npcTarget) {
+                this.clearNPCTarget();
+                this.npcTarget = priorityPilot;
+            }
+        } else if (shouldSelectTarget) {
             let minDist = Infinity;
             this.npcTarget = null;
-            
-            // Priority 1: Players
-            others.forEach(other => {
-                if (other === this || other.isDead || other.isEliminated || other.isTargetable?.() === false) return;
-                if (isTargetCandidate && !isTargetCandidate(other)) return;
-                if (this.isSector9BBGEncounterNPC && other.isNPC) return;
-                if (!this.isSector9BBGEncounterNPC && other.isSector9BBGEncounterNPC) return;
-                if (worldRules?.usesRooms && other.roomId !== this.roomId) return;
-                const d = Math.hypot(other.x - this.x, other.y - this.y);
-                const isInRange = this.isExperimentalFleeingNPC ? d <= SPECTER_FLEE_RANGE : d <= aggressionRange;
-                if (d < minDist && isInRange) {
+
+            const pursuitRange = this.isExperimentalFleeingNPC ? SPECTER_FLEE_RANGE : aggressionRange;
+            for (const other of others) {
+                if (!isEligibleShip(other)) continue;
+                const d = distanceTo(other);
+                if (d < minDist && d <= pursuitRange) {
                     minDist = d;
                     this.npcTarget = other;
                 }
-            });
+            }
 
-            // Priority 2: Hazards (if no players in range)
+            // Look for hazards if no eligible ships are in range.
             if (!this.npcTarget && !this.isExperimentalFleeingNPC && !this.isSector9BBGEncounterNPC) {
                 hazards.forEach(h => {
                     if (h.isDestroyed) return;
                     if (worldRules?.usesRooms && h.roomId !== this.roomId) return;
-                    const d = Math.hypot(h.x - this.x, h.y - this.y);
+                    const d = distanceTo(h);
                     if (d < minDist && d <= aggressionRange) {
                         minDist = d;
                         this.npcTarget = h;

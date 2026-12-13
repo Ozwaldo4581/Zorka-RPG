@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createCoopSimulation } from '../coop/simulation.js';
 import { Player, NPC_TACTICAL_LOCK_MIN_DURATION } from '../entities/player.js';
 import { Projectile } from '../entities/projectile.js';
+import { Spraak } from '../entities/spraak.js';
 
 const sector1 = 'experimental-room-1';
 const sector2 = 'experimental-room-2';
@@ -16,6 +17,10 @@ function createNPC(x, y, id = 10) {
         rotation: Math.PI / 2, aggressionLevel: 4, accuracyLevel: 5, spawnImmunityTimer: 0,
         npcBehaviorTimer: 20, npcThinkTimer: 20
     });
+}
+
+function createSpraak(x, y) {
+    return Object.assign(new Spraak(x, y, 2, () => 1), { roomId: sector2, spawnImmunityTimer: 0 });
 }
 
 function encounter(distance = 400) {
@@ -40,6 +45,109 @@ function place(game, player, roomId, x, y) {
     Object.assign(player, { roomId, x, y, vx: 0, vy: 0, previousX: x, previousY: y });
     game.indexExperimentalEntity('players', player);
 }
+
+test('idle NPCs prefer the pilot at the pursuit boundary and keep that target as Spraaks approach', t => {
+    t.mock.method(Math, 'random', () => 0.3);
+    const { npc, target: pilot } = encounter(4500);
+    const spraak = createSpraak(npc.x + 650, npc.y);
+    npc.npcTarget = null;
+    npc.npcThinkTimer = 0;
+    updateNPC(npc, pilot, dt, { others: [spraak, pilot] });
+    assert.equal(npc.npcTarget, pilot);
+
+    const closerSpraak = createSpraak(npc.x + 350, npc.y);
+    npc.npcThinkTimer = 0;
+    updateNPC(npc, pilot, dt, { others: [pilot, spraak, closerSpraak] });
+    assert.equal(npc.npcTarget, pilot);
+    assert.ok(npc.isThrusting);
+
+    pilot.x = npc.x + 4501;
+    assert.ok(npc.npcThinkTimer > dt);
+    updateNPC(npc, pilot, dt, { others: [pilot, spraak, closerSpraak] });
+    assert.equal(npc.npcTarget, closerSpraak);
+
+    npc.npcThinkTimer = 0;
+    updateNPC(npc, spraak, dt, { others: [spraak] });
+    assert.equal(npc.npcTarget, spraak);
+    assert.ok(npc.shouldFire);
+});
+
+test('pilot priority also applies during an ordinary ship pursuit when a Spraak is nearby', t => {
+    t.mock.method(Math, 'random', () => 0.3);
+    const { npc, target: pilot } = encounter(900);
+    const ordinaryTarget = createNPC(npc.x + 200, npc.y, 11);
+    const spraak = createSpraak(npc.x + 400, npc.y);
+    npc.npcTarget = ordinaryTarget;
+    updateNPC(npc, pilot, dt, { others: [ordinaryTarget, spraak, pilot] });
+    assert.equal(npc.npcTarget, pilot);
+});
+
+test('NPCs pursuing a Spraak turn toward the pilot as soon as the pilot enters range', t => {
+    t.mock.method(Math, 'random', () => 0.3);
+    const { npc, target: pilot } = encounter(4501);
+    const spraak = createSpraak(npc.x + 400, npc.y);
+    Object.assign(npc, { npcTarget: null, npcThinkTimer: 0, rotation: 0 });
+    const step = () => updateNPC(npc, pilot, dt, { others: [pilot, spraak] });
+    step();
+    assert.equal(npc.npcTarget, spraak);
+    assert.ok(npc.isThrusting);
+    assert.equal(npc.shouldFire, false);
+    assert.ok(npc.npcThinkTimer > dt);
+    const rotationWhilePursuingSpraak = npc.rotation;
+
+    Object.assign(pilot, { x: npc.x, y: npc.y - 1200 });
+    step();
+    assert.equal(npc.npcTarget, pilot);
+    assert.ok(npc.rotation < rotationWhilePursuingSpraak);
+});
+
+test('co-op NPCs drop an active Spraak attack as soon as an eligible pilot enters range', t => {
+    let roll = 0.75;
+    t.mock.method(Math, 'random', () => roll);
+    const simulation = createCoopSimulation();
+    const { game } = simulation;
+    game.asteroidDensityLevel = 0;
+    game.satelliteDensityLevel = 0;
+    simulation.admit(1);
+    simulation.admit(2);
+    const [pilot, guest] = game.players.filter(ship => !ship.isNPC);
+    const { bounds } = game.getExperimentalRoom(sector2);
+    const cx = (bounds.left + bounds.right) / 2;
+    const cy = (bounds.top + bounds.bottom) / 2;
+    for (const ship of game.getExperimentalAreaEntities(sector2, 'players')) {
+        game.unindexExperimentalEntity('players', ship);
+        game.players.splice(game.players.indexOf(ship), 1);
+    }
+    const npc = createNPC(cx, cy, 200);
+    const spraak = createSpraak(cx + 400, cy);
+    for (const ship of [npc, spraak]) {
+        game.players.push(ship);
+        game.indexExperimentalEntity('players', ship);
+    }
+    place(game, pilot, sector2, cx + 150, cy + 150);
+    place(game, guest, sector2, cx, cy - 900);
+    pilot.color = npc.color;
+    guest.phaseShifterTimer = 1;
+    npc.npcThinkTimer = 0;
+
+    roll = 0;
+    simulation.step(dt, new Map());
+    assert.equal(npc.npcTarget, spraak);
+    assert.equal(npc.lockedAimTarget, spraak);
+    assert.ok(game.projectiles.some(projectile => projectile.owner === npc));
+
+    place(game, guest, sector2, cx - 4600, cy);
+    guest.phaseShifterTimer = 0;
+    simulation.step(dt, new Map());
+    assert.equal(npc.npcTarget, spraak);
+    assert.equal(npc.lockedAimTarget, spraak);
+    assert.ok(npc.npcThinkTimer > dt);
+
+    place(game, guest, sector2, cx, cy - 900);
+    simulation.step(dt, new Map());
+    assert.equal(npc.npcTarget, guest);
+    assert.equal(npc.lockedAimTarget, null);
+});
 
 test('ordinary NPC rolls reach every attack pattern and remain stable between decisions', t => {
     let roll = 0;

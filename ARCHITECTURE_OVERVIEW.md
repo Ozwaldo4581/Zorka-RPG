@@ -61,6 +61,8 @@ Controller loss clears that controller’s lock and input. A solo touch lock per
 
 Ordinary NPCs use Player-owned attack timers and room-local candidates. Their aggression and accuracy personalities still govern acquisition range, aim, fleeing, and cease-fire. While attacking normally, they choose a pattern at a timed decision point. These provisional values keep the familiar direct attack common, leave time to read lateral movement, and give hit-and-run ships time to complete a pass.
 
+When an NPC targets a Spraak or has an eligible Spraak in pursuit range, `Player` gives an eligible human pilot within the same range immediate priority. It checks this before the scheduled targeting scan and clears the old tactical lock on a switch. If the pilot leaves range while a Spraak is still available, the normal target scan runs immediately. Solo Adventure and the co-op host use the same rule and Game supplies the existing hostility checks.
+
 | Pattern | Chance | Provisional movement |
 | --- | ---: | --- |
 | Direct | 45% | Approach beyond 300 units and reverse inside 150 |
