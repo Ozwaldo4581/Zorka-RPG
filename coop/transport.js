@@ -159,7 +159,7 @@ export function createCoopTransport({ host = '127.0.0.1', port = 8787, origins, 
                     if (action === 'reset') {
                         // A reset discards unprocessed flight actions while keeping shop transactions.
                         pilot.actions = pilot.actions.filter(({ value }) => isShopAction(value));
-                        Object.assign(message, { aim: null, controllerAim: null, forward: 0, strafe: 0,
+                        Object.assign(message, { aim: null, controllerAim: null, mouseLock: null, forward: 0, strafe: 0,
                             fire: false, magnet: false, hook: false, touch: false, cancelBrake: false, trigger: 0 });
                     }
                     if (action) {

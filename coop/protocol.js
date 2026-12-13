@@ -1,4 +1,4 @@
-export const VERSION = 8;
+export const VERSION = 9;
 export const SNAPSHOT_INTERVAL_MS = 1000 / 30;
 export const INPUT_TIMEOUT_MS = 350;
 export const RECONNECT_MS = 30_000;
@@ -8,6 +8,10 @@ const INPUT_ACTIONS = ['fire-press', 'reload', 'missile', 'lock', 'unlock', 'lt-
 
 function isAngle(value) {
     return Number.isFinite(value) && Math.abs(value) <= Math.PI;
+}
+
+function isLockDistance(value) {
+    return Number.isFinite(value) && value >= 0 && value <= 4096;
 }
 
 export function isShopAction(action) {
@@ -30,8 +34,10 @@ export function validInput(message) {
         && (message.shopOpen === undefined || typeof message.shopOpen === 'boolean')
         && (message.aim === null || isAngle(message.aim))
         && (message.controllerAim === null || isAngle(message.controllerAim))
+        && (message.mouseLock === null || (isAngle(message.mouseLock?.aim)
+            && isLockDistance(message.mouseLock.distance)))
         && validLockRequest(message.action, message.lockAim, message.controller)
-        && Number.isFinite(message.distance) && message.distance >= 0 && message.distance <= 4096
+        && isLockDistance(message.distance)
         && ['RELATIVE', 'ABSOLUTE'].includes(message.axes)
         && (message.action === undefined || (typeof message.action === 'string' && (INPUT_ACTIONS.includes(message.action)
             || /^ability:(Space|KeyQ|Digit[234])$/.test(message.action)

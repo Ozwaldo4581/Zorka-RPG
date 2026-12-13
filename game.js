@@ -1,6 +1,6 @@
 import { drawExplosionEffect, drawFloatingTextEffect } from './ui/adventure_effects.js';
 import { bindCoopMenu } from './coop/client.js';
-import { Player } from './entities/player.js';
+import { AIM_LASER_LENGTH, Player } from './entities/player.js';
 import {
     Spraak, SPRAAK_CONTACT_DAMAGE, SPRAAK_DISPOSITION, SPRAAK_ENTITY_TYPE, SPRAAK_SPAWN_CHANCE
 } from './entities/spraak.js';
@@ -1804,6 +1804,7 @@ export class Game {
         for (const player of this.players || []) {
             if (player.isNPC) continue;
             player.scrapMagnetActive = false;
+            player.beamHookActive = false;
             player.beamHookTarget = null;
             player.shouldFire = false;
             player.resetAimLockInput();
@@ -2601,9 +2602,9 @@ export class Game {
             && Game.prototype.canAcceptGameplayInput.call(this);
         player.scrapMagnetActive = gameplayAllowed && player.ownsUtility('Scrap Magnet')
             && Boolean(pilotIntent ? pilotIntent.magnet : this.keys?.Tab || gamepad?.buttons[5]?.pressed); // RB
-        const wantsHook = gameplayAllowed && player.ownsUtility('Beam Hook')
+        player.beamHookActive = gameplayAllowed && player.ownsUtility('Beam Hook')
             && Boolean(pilotIntent ? pilotIntent.hook : this.keys?.Digit1 || gamepad?.buttons[3]?.pressed); // Y
-        if (!wantsHook) {
+        if (!player.beamHookActive) {
             player.beamHookTarget = null;
             return;
         }
@@ -3710,9 +3711,20 @@ export class Game {
             height: DESIGN_HEIGHT
         };
         const worldPoint = camera.screenToWorld(point.x, point.y, viewport);
-        const target = this.findAimLockTargetAt(player, worldPoint.x, worldPoint.y, { camera });
-        if (!target) return false;
+        return this.tryMouseAimLockAt(player, worldPoint.x, worldPoint.y, camera);
+    }
+
+    tryMouseAimLockAt(player, x, y, camera) {
+        const target = this.findAimLockTargetAt(player, x, y, { camera });
         return player.beginAimLock(target, 'mouse');
+    }
+
+    tryCoopMouseAimLock(player, aim, distance) {
+        if (player.mouseAimLockPhase !== 'SEARCHING') return;
+        this.tryMouseAimLockAt(player,
+            player.x + Math.cos(aim) * distance,
+            player.y + Math.sin(aim) * distance,
+            this.coopCameras.get(player));
     }
 
     getMousePilotAim(player, camera) {
@@ -3751,14 +3763,19 @@ export class Game {
         else {
             if (!input.controller || input.controllerLost) player.resetControllerAimLock(true);
             for (const { point } of mouseLocks) {
-                if (point) this.beginPlayerOneAimLock(player, camera, point);
-                else player.clearAimLock('mouse');
+                if (player.updateMouseAimLockButton(Boolean(point))) this.beginPlayerOneAimLock(player, camera, point);
             }
             // Mouse edges were recorded before this poll. A fresh LT press is later;
             // an older LT search is canceled if a mouse request succeeded above.
             if (input.controller && player.updateControllerAimLockTrigger(
                 input.trigger, LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD
             )) this.tryControllerAimLock(player, input.controllerAim);
+            if (this.mouse?.m2Held && player.mouseAimLockPhase === 'SEARCHING') {
+                const pressPoint = mouseLocks.at(-1)?.point;
+                if (this.mouse.x !== pressPoint?.x || this.mouse.y !== pressPoint?.y) {
+                    this.beginPlayerOneAimLock(player, camera);
+                }
+            }
         }
         this.updateAdventurePilot(player, dt, worldRules, { ...input, axes: this.movementAxisMode }, enabled ? actions : []);
         if (this.touch?.persistentLock && player.aimLockSource !== 'touch') this.touch.persistentLock = false;
@@ -3786,12 +3803,9 @@ export class Game {
                 player.updateControllerAimLockTrigger(LT_ACQUIRE_THRESHOLD, LT_ACQUIRE_THRESHOLD, LT_RELEASE_THRESHOLD);
                 this.tryControllerAimLock(player, lockAim);
             } else if (value === 'lock') {
-                const target = this.findAimLockTargetAt(player,
-                    player.x + Math.cos(lockAim) * distance, player.y + Math.sin(lockAim) * distance,
-                    { camera: this.coopCameras.get(player) });
-                if (target) player.beginAimLock(target, 'mouse');
+                if (player.updateMouseAimLockButton(true)) this.tryCoopMouseAimLock(player, lockAim, distance);
             } else if (value === 'unlock') {
-                player.clearAimLock('mouse');
+                player.updateMouseAimLockButton(false);
             } else {
                 actions.add(value);
             }
@@ -3800,6 +3814,10 @@ export class Game {
             if (input.trigger <= LT_RELEASE_THRESHOLD) player.resetControllerAimLock();
             else this.tryControllerAimLock(player, input.controllerAim);
         } else if (input && !input.controller) player.resetControllerAimLock(true);
+        if (input?.mouseLock === null) player.updateMouseAimLockButton(false);
+        else if (input?.mouseLock && input.action !== 'reset') {
+            this.tryCoopMouseAimLock(player, input.mouseLock.aim, input.mouseLock.distance);
+        }
         this.updateAdventurePilot(player, dt, worldRules, input || {}, actions);
     }
 
@@ -6240,7 +6258,10 @@ export class Game {
                 const pose = p === this.players[0] && this.coopLocalDrawPose
                     ? this.coopLocalDrawPose : this.coopShipPose?.(p);
                 const ship = pose && pose !== p ? Object.assign(Object.create(p), pose) : p;
-                ship.draw(ctx, this.assets, camera, p.isNPC || p.isEventHorizon ? undefined : drawPrimaryAmmo);
+                const areaBounds = renderContext && ship.isAimLaserVisible?.()
+                    ? Game.prototype.getExperimentalRoom.call(this, p.roomId)?.bounds : undefined;
+                ship.draw(ctx, this.assets, camera, p.isNPC || p.isEventHorizon ? undefined : drawPrimaryAmmo,
+                    areaBounds);
             }
         });
         visible(source('vfx', this.vfx)).forEach(v => v.draw(ctx, this.assets, camera));
@@ -6304,6 +6325,7 @@ export class Game {
             else if (entity.isCyborg) spriteExtent = entity.radius * 2.275;
             else if (entity.isEventHorizon) spriteExtent *= 1 + (entity.highTide || 0) * 0.02;
             extent = Math.max(extent, spriteExtent, entity.hasForcefield ? entity.radius * 2 : 0, 60);
+            if (entity.isAimLaserVisible()) extent += AIM_LASER_LENGTH;
         } else if (entity instanceof Asteroid || entity instanceof SpaceDebris || entity instanceof Satellite) {
             extent = Math.max(extent, entity.radius * 1.25);
         } else if (entity instanceof Projectile) {

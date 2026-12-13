@@ -24,6 +24,7 @@ const pilotFields = [
     'boostTimer', 'boostCooldownTimer', 'emergencyBrakeActive', 'phaseShifterTimer',
     'phaseShifterCooldownTimer', 'blackHoleCooldownTimer'
 ];
+const searchingPhase = phase => phase === 'SEARCHING' ? phase : undefined;
 
 const projectileFlags = [
     'hasDetonated', 'isUtilityEventHorizon', 'isTentacle', 'isOrbital',
@@ -55,7 +56,11 @@ export function describeAdventureView(game, areaIds, entityId) {
         areaIds: [...areaIds],
         players: players.map(player => ({
             ...base(player), ...fields(player, shipFields), ...flags(player, shipFlags),
-            ...(player.isNPC ? null : { pilot: -player.id, ...fields(player, pilotFields) }),
+            ...(player.isNPC ? null : {
+                pilot: -player.id, ...fields(player, pilotFields), ...flags(player, ['beamHookActive']),
+                mouseAimLockPhase: searchingPhase(player.mouseAimLockPhase),
+                controllerAimLockPhase: searchingPhase(player.controllerAimLockPhase)
+            }),
             target: reference(player.lockedAimTarget) ?? undefined,
             hook: reference(player.beamHookTarget) ?? undefined,
             ghosts: player.ghosts?.length ? player.ghosts.map(({ x, y, rotation }) => ({ x, y, rotation })) : undefined

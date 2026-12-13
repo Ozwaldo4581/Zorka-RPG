@@ -63,6 +63,21 @@ export const MIN_SHIELD_RECHARGE_DELAY = 1;
 export const BASE_PLAYER_HP = 5;
 const HUMAN_STARTING_HP_BONUS = 5;
 export const DAMAGE_PULSE_DURATION = 0.35;
+export const AIM_LASER_OPACITY = 0.22;
+export const AIM_LASER_LENGTH = 260; // World units
+export const AIM_LASER_LINE_WIDTH = 1.5; // World units
+const HELD_AIM_LOCK_PHASES = Object.freeze({
+    mouse: 'mouseAimLockPhase',
+    controller: 'controllerAimLockPhase'
+});
+// Top-center visible sprite pixels, measured as a fraction of source height.
+const SHIP_SPRITE_NOSE_INSETS = Object.freeze({
+    ship: 8 / 256,
+    ufo: 192 / 1024,
+    cyborg: 1 / 872,
+    dimensionX: 174 / 920,
+    eventHorizon: 101 / 966
+});
 export const SHOP_WEAPON_IDS = Object.freeze(['Antigun', 'Doublegun', 'Missile', 'Laser', 'Orb', 'Ghost']);
 export const PRIMARY_WEAPON_IDS = Object.freeze(['Ballistic', 'Antigun', 'Doublegun', 'Laser', 'Orb', 'Ghost']);
 export const UTILITY_IDS = Object.freeze([
@@ -120,6 +135,7 @@ export class Player {
         this.experimentalSpecterWanderTimer = 0;
         this.lockedAimTarget = null;
         this.aimLockSource = null;
+        this.mouseAimLockPhase = 'ARMED';
         this.controllerAimLockPhase = 'ARMED';
         this.faceButtonState = [false, false, false, false];
         
@@ -135,6 +151,7 @@ export class Player {
         this.boostRestoreSpeed = null;
         this.emergencyBrakeActive = false;
         this.scrapMagnetActive = false;
+        this.beamHookActive = false;
         this.beamHookTarget = null;
         this.beamHookDistance = 0;
         this.beamHookTargetX = 0;
@@ -342,6 +359,7 @@ export class Player {
     clearUtilityIntents() {
         this.emergencyBrakeActive = false;
         this.scrapMagnetActive = false;
+        this.beamHookActive = false;
         this.beamHookTarget = null;
     }
 
@@ -733,6 +751,8 @@ export class Player {
 
     clearAimLock(source) {
         if (source !== undefined && source !== this.aimLockSource) return;
+        const phase = HELD_AIM_LOCK_PHASES[this.aimLockSource];
+        if (phase && this[phase] === 'ACQUIRED') this[phase] = 'AWAITING_RELEASE';
         this.lockedAimTarget = null;
         this.aimLockSource = null;
         this.npcTacticalLockTimer = 0;
@@ -740,6 +760,8 @@ export class Player {
 
     resetAimLockInput() {
         this.clearAimLock();
+        // Mouse search requires a new press edge. The controller is also polled while held.
+        this.mouseAimLockPhase = 'ARMED';
         this.controllerAimLockPhase = 'AWAITING_RELEASE';
     }
 
@@ -749,22 +771,26 @@ export class Player {
     }
 
     updateControllerAimLockTrigger(value, acquireThreshold, releaseThreshold) {
-        if (value <= releaseThreshold) {
-            if (this.controllerAimLockPhase !== 'ARMED') this.resetControllerAimLock();
+        return this.updateHeldAimLockSearch('controller', value >= acquireThreshold, value <= releaseThreshold);
+    }
+
+    updateMouseAimLockButton(held) {
+        return this.updateHeldAimLockSearch('mouse', held, !held);
+    }
+
+    updateHeldAimLockSearch(source, pressed, released) {
+        const phase = HELD_AIM_LOCK_PHASES[source];
+        if (released) {
+            if (this[phase] !== 'ARMED') this.clearAimLock(source);
+            this[phase] = 'ARMED';
             return false;
         }
-
-        if (value >= acquireThreshold && this.controllerAimLockPhase === 'ARMED') {
-            this.controllerAimLockPhase = 'SEARCHING';
-        }
-
-        return this.controllerAimLockPhase === 'SEARCHING';
+        if (pressed && this[phase] === 'ARMED') this[phase] = 'SEARCHING';
+        return this[phase] === 'SEARCHING';
     }
 
     acquireControllerAimLock(target) {
-        if (this.controllerAimLockPhase === 'SEARCHING' && this.beginAimLock(target, 'controller')) {
-            this.controllerAimLockPhase = 'ACQUIRED';
-        }
+        if (this.controllerAimLockPhase === 'SEARCHING') this.beginAimLock(target, 'controller');
     }
 
     getControllerAimDirection(gamepad, deadzone = 0.15) {
@@ -783,8 +809,11 @@ export class Player {
         if (!target) return false;
         this.lockedAimTarget = target;
         this.aimLockSource = source;
-        if (source && source !== 'controller' && this.controllerAimLockPhase === 'SEARCHING') {
-            this.controllerAimLockPhase = 'AWAITING_RELEASE';
+        if (source) {
+            for (const [input, phase] of Object.entries(HELD_AIM_LOCK_PHASES)) {
+                if (input === source) this[phase] = 'ACQUIRED';
+                else if (this[phase] === 'SEARCHING') this[phase] = 'AWAITING_RELEASE';
+            }
         }
         return true;
     }
@@ -2584,7 +2613,33 @@ export class Player {
         }
     }
 
-    draw(ctx, assets, camera, drawPrimaryAmmo) {
+    isAimLaserVisible() {
+        return !this.isNPC && !this.isDead && !this.isEliminated
+            && (this.mouseAimLockPhase === 'SEARCHING' || this.controllerAimLockPhase === 'SEARCHING'
+                || this.beamHookActive === true);
+    }
+
+    drawAimLaser(ctx, noseY, shipOffset, areaBounds) {
+        ctx.save();
+        if (areaBounds) {
+            ctx.beginPath();
+            ctx.rect(areaBounds.left - this.x, areaBounds.top - this.y,
+                areaBounds.right - areaBounds.left, areaBounds.bottom - areaBounds.top);
+            ctx.clip();
+        }
+        ctx.translate(shipOffset.x, shipOffset.y);
+        ctx.rotate(this.rotation);
+        ctx.globalAlpha *= AIM_LASER_OPACITY;
+        ctx.strokeStyle = this.color;
+        ctx.lineWidth = AIM_LASER_LINE_WIDTH;
+        ctx.beginPath();
+        ctx.moveTo(0, noseY);
+        ctx.lineTo(0, noseY - AIM_LASER_LENGTH);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    draw(ctx, assets, camera, drawPrimaryAmmo, areaBounds) {
         if (!this.isSpecterVisible()) return;
         // Draw Ghosts
         this.ghosts.forEach(ghost => {
@@ -2643,26 +2698,30 @@ export class Player {
         // Ship-attached status uses this same wrapped camera transform as the ship and shield.
         this.drawShipHealthBar(ctx, { drawPrimaryAmmo });
 
-        // Spawn Immunity Flashing
-        if (this.spawnImmunityTimer > 0) {
-            ctx.globalAlpha = 0.5 + Math.sin(Date.now() * 0.02) * 0.3;
-        }
-
-        const scrapMagnetOffset = this.getScrapMagnetRenderOffset();
-        ctx.translate(scrapMagnetOffset.x, scrapMagnetOffset.y);
-        ctx.rotate(this.rotation);
-        
         let size = this.radius * 3.6;
         if (this.isMartian) size *= 2;
         else if (this.isDimensionX) size *= 1.6; // 4 * 0.4 = 1.6
         else if (this.isEventHorizon) size *= (1 + (this.highTide || 0) * 0.02);
         else if (this.isCyborg) size *= 1.3;
-        let img = assets.ship;
-        if (this.isMartian) img = assets.ufo;
-        if (this.isCyborg) img = assets.cyborg;
-        if (this.isDimensionX) img = assets.dimensionX;
-        if (this.isEventHorizon) img = assets.eventHorizon;
-        this.drawSpriteWithTint(ctx, img, size, 0.7);
+        let sprite = 'ship';
+        if (this.isMartian) sprite = 'ufo';
+        if (this.isCyborg) sprite = 'cyborg';
+        if (this.isDimensionX) sprite = 'dimensionX';
+        if (this.isEventHorizon) sprite = 'eventHorizon';
+        const scrapMagnetOffset = this.getScrapMagnetRenderOffset();
+        if (this.isAimLaserVisible()) {
+            const noseY = size * (SHIP_SPRITE_NOSE_INSETS[sprite] - 0.5);
+            this.drawAimLaser(ctx, noseY, scrapMagnetOffset, areaBounds);
+        }
+
+        // Spawn Immunity Flashing
+        if (this.spawnImmunityTimer > 0) {
+            ctx.globalAlpha = 0.5 + Math.sin(Date.now() * 0.02) * 0.3;
+        }
+
+        ctx.translate(scrapMagnetOffset.x, scrapMagnetOffset.y);
+        ctx.rotate(this.rotation);
+        this.drawSpriteWithTint(ctx, assets[sprite], size, 0.7);
         ctx.restore();
     }
 
