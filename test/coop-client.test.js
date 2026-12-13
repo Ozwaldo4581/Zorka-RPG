@@ -63,7 +63,11 @@ function createFlight(t) {
         press(index, value = 1) { pad.buttons[index] = { value, pressed: value > 0 }; },
         keyDown: (code, repeat = false) => emit(canvas, 'keydown', { code, repeat }),
         keyUp: code => emit(window, 'keyup', { code }),
-        moveMouse: (clientX, clientY) => emit(canvas, 'pointermove', { pointerType: 'mouse', clientX, clientY }),
+        moveMouse(clientX, clientY) {
+            const fields = { pointerType: 'mouse', clientX, clientY };
+            emit(canvas, 'pointermove', fields);
+            emit(window, 'pointermove', fields);
+        },
         mouseDown: (button, clientX = 1120, clientY = 540) => emit(canvas, 'mousedown', { button, clientX, clientY }),
         mouseUp: button => emit(window, 'mouseup', { button })
     };
@@ -184,6 +188,9 @@ test('co-op sends ordered lock edges with separate directions and rearms after c
         ['lock', 0, Math.PI / 2], ['lt-press', Math.PI / 2, Math.PI / 2]
     ]);
     assert.ok(batch[0].distance > 0);
+    assert.deepEqual(batch.map(({ mouseLock }) => mouseLock), [
+        { aim: 0, distance: 400 }, { aim: 0, distance: 400 }
+    ]);
     flight.mouseUp(2);
     flight.press(6, 0.4);
     assert.deepEqual(poll().map(({ action }) => action), ['unlock']);
@@ -216,7 +223,9 @@ test('co-op cancels pending locks on release and discards only controller edges 
     poll();
     flight.mouseDown(2);
     flight.mouseUp(2);
-    assert.equal(poll()[0].action, undefined);
+    const [released] = poll();
+    assert.equal(released.action, undefined);
+    assert.equal(released.mouseLock, null);
 
     transport.writable = () => false;
     flight.keyDown('KeyQ');
@@ -242,6 +251,35 @@ test('co-op cancels pending locks on release and discards only controller edges 
     assert.equal(batch.some(({ magnet }) => magnet), false);
 });
 
+test('co-op mouse sweep follows the held cursor even while the right stick owns manual aim', t => {
+    const flight = createFlight(t);
+    const { pad, poll } = flight;
+    flight.mouseDown(2, 960, 540);
+    flight.moveMouse(1120, 540);
+    pad.axes[3] = 0.8;
+    const [pressed] = poll();
+    assert.deepEqual([pressed.action, pressed.lockAim, pressed.distance], ['lock', 0, 0]);
+    assert.deepEqual(pressed.mouseLock, { aim: 0, distance: 400 });
+    assert.equal(pressed.aim, Math.PI / 2);
+
+    flight.moveMouse(960, 440);
+    pad.axes[3] = 0.9;
+    const [sweeping] = poll();
+    assert.equal(sweeping.action, undefined);
+    assert.equal(sweeping.aim, Math.PI / 2);
+    assert.deepEqual(sweeping.mouseLock, { aim: -Math.PI / 2, distance: 250 });
+
+    emit(flight.window, 'pointermove', { pointerType: 'mouse', clientX: 800, clientY: 1100 });
+    const [outside] = poll();
+    assert.equal(outside.aim, Math.PI / 2);
+    assert.deepEqual(outside.mouseLock, { aim: Math.atan2(1400, -400), distance: Math.hypot(-400, 1400) });
+
+    flight.mouseUp(2);
+    const [released] = poll();
+    assert.equal(released.action, 'unlock');
+    assert.equal(released.mouseLock, null);
+});
+
 test('co-op discards held input and unsent edges after host input timeout', t => {
     let now = 100;
     t.mock.method(performance, 'now', () => now);
@@ -256,7 +294,8 @@ test('co-op discards held input and unsent edges after host input timeout', t =>
     flight.press(6);
     flight.press(7);
     now += INPUT_TIMEOUT_MS + 1;
-    assert.deepEqual(poll().map(({ action, fire, forward, aim }) => [action, fire, forward, aim]), [['reset', false, 0, null]]);
+    assert.deepEqual(poll().map(({ action, fire, forward, aim, mouseLock }) => [action, fire, forward, aim, mouseLock]),
+        [['reset', false, 0, null, null]]);
     const packet = poll()[0];
     assert.deepEqual([packet.strafe, packet.forward, packet.fire, packet.action], [0, 0, false, undefined]);
     flight.keyDown('KeyA');

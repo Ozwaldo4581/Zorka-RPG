@@ -26,7 +26,7 @@ export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, pre
     const shopActions = [];
     let mousePoint;
     let mouseFire = false;
-    let mouseLockHeld = false;
+    let mouseLockPoint;
     let movementPointer;
     let aimPointer;
     let active = false;
@@ -73,8 +73,8 @@ export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, pre
     function clearLocalInput(notify) {
         active = false;
         keys.clear();
-        mouseFire = mouseLockHeld = false;
-        mousePoint = undefined;
+        mouseFire = false;
+        mousePoint = mouseLockPoint = undefined;
         for (const pointer of [movementPointer, aimPointer]) {
             if (pointer && canvas.hasPointerCapture?.(pointer.id)) canvas.releasePointerCapture(pointer.id);
         }
@@ -126,10 +126,12 @@ export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, pre
 
         previewAim(enabled && !touchAim && intent.aimSource === 'mouse' ? intent.aim : null);
         if (!transport.writable()) return;
+        const lockPoint = enabled && mouseLockPoint ? aimAt(mouseLockPoint) : null;
+        const mouseLock = lockPoint ? { aim: lockPoint.heading, distance: lockPoint.distance } : null;
         const { fire, forward, strafe, magnet, hook, touch, controller, controllerAim, cancelBrake } = intent;
         const state = {
             aim: intent.touchAim ?? intent.aim, fire, forward, strafe, magnet, hook, touch, trigger,
-            controller, controllerAim, cancelBrake,
+            controller, controllerAim, cancelBrake, mouseLock,
             distance: 0, axes: game.movementAxisMode, shopOpen: game.isShopMenuOpen
         };
         const actions = [...lockEvents, ...input.takeActions().map(action => ({ action })), ...shopActions];
@@ -173,9 +175,15 @@ export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, pre
             }
             return;
         }
-        if (event.pointerType === 'mouse' && input.moveMouse(event.clientX, event.clientY)) {
-            mousePoint = { clientX: event.clientX, clientY: event.clientY };
-            if (!aimPointer) previewAim(aimAt(mousePoint).heading);
+        if (event.pointerType !== 'mouse') return;
+        const point = { clientX: event.clientX, clientY: event.clientY };
+        if (!input.moveMouse(point.clientX, point.clientY)) return;
+        mousePoint = point;
+        if (!aimPointer) previewAim(aimAt(mousePoint).heading);
+    });
+    window.addEventListener('pointermove', event => {
+        if (mouseLockPoint && event.pointerType === 'mouse' && hasFlightFocus()) {
+            mouseLockPoint = { clientX: event.clientX, clientY: event.clientY };
         }
     });
     canvas.addEventListener('mousedown', event => {
@@ -185,17 +193,17 @@ export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, pre
             mouseFire = true;
             input.queue('fire-press');
         }
-        if (event.button === 2 && !mouseLockHeld) {
-            mouseLockHeld = true;
-            const { heading, distance } = aimAt(event);
+        if (event.button === 2 && !mouseLockPoint) {
+            mouseLockPoint = { clientX: event.clientX, clientY: event.clientY };
+            const { heading, distance } = aimAt(mouseLockPoint);
             lockEvents.push({ action: 'lock', lockAim: heading, distance });
         }
     });
     window.addEventListener('mouseup', event => {
         if (event.sourceCapabilities?.firesTouchEvents) return;
         if (event.button === 0) mouseFire = false;
-        if (event.button === 2 && mouseLockHeld) {
-            mouseLockHeld = false;
+        if (event.button === 2 && mouseLockPoint) {
+            mouseLockPoint = undefined;
             releaseLock('lock', 'unlock');
         }
     });

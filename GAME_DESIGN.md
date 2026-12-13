@@ -20,6 +20,8 @@ Every pilot starts with Emergency Brake. Press **Q** or Xbox **LB** to slow the 
 
 Danger comes from enemy ships, hazards and lethal asteroid cover. Positioning, shields, HP recovery, owner-specific aim locks, ammunition and reloads should remain understandable. A valid lock turns the ship toward its target as both move. Manual aim resumes when the lock clears. Weapon families have distinct behavior and cadence; firing and reload restrictions must communicate meaningful choices. Feedback should distinguish hits, shield loss, damage, destruction and rewards without obscuring action.
 
+Hold right mouse or LT to sweep for an eligible target in solo or co-op. A successful lock stays on its target as the pilot moves their aim. If the target is lost, release the lock button before trying again. A faint, ship-colored sight shows the ship’s heading while searching or holding the Beam Hook control after purchase, including before the hook attaches.
+
 ### Progression gives combat a purpose
 
 XP, level upgrades, weapon purchases, utility unlocks and ship modifications give the player reasons to improve and return to combat. Scrap is a separate Player-owned economy: collect it, decide how to spend it, and manage the risk of losing it on death. Do not collapse XP, Scrap, purchase tiers or encounter difficulty into one interchangeable progression number. Preserve distinct ownership and communicate costs and outcomes clearly.

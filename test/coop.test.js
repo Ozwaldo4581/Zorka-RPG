@@ -21,7 +21,7 @@ const dt = 1 / 60;
 const neutralInput = {
     type: 'input', seq: 0, forward: 0, strafe: 0, trigger: 0, controller: false, touch: false,
     hook: false, aim: null, controllerAim: null, distance: 0, axes: 'ABSOLUTE', fire: false, magnet: false,
-    cancelBrake: false
+    cancelBrake: false, mouseLock: null
 };
 
 function assertAngle(actual, expected) {
@@ -292,6 +292,12 @@ test('co-op protocol validates independent lock directions and preserves movemen
     assert.equal(validInput({ ...input, distance: 4097 }), false);
     assert.equal(validInput({ ...input, aim: Math.PI + 0.01 }), false);
     assert.equal(validInput({ ...input, controllerAim: NaN }), false);
+    assert.equal(validInput({ ...input, mouseLock: { aim: -Math.PI, distance: 4096 } }), true);
+    assert.equal(validInput({ ...input, mouseLock: { aim: 0, distance: 0 } }), true);
+    for (const mouseLock of [
+        undefined, true, [], {}, { aim: Infinity, distance: 0 }, { aim: 0, distance: -1 },
+        { aim: 0, distance: 4097 }, { aim: 0, distance: '350' }
+    ]) assert.equal(validInput({ ...input, mouseLock }), false);
     assert.equal(validInput({ ...input, action: 'lock', lockAim: Math.PI, distance: 350 }), true);
     assert.equal(validInput({ ...input, action: 'lock', lockAim: null }), false);
     assert.equal(validInput({ ...input, action: 'lock' }), false);
@@ -344,11 +350,14 @@ test('co-op transport keeps ordered lock edges and reset drops only unprocessed 
 
     const ordered = await sendBatch({ action: 'lt-release', controller: true, trigger: 0.25 },
         { action: 'lt-press', lockAim: Math.PI / 2, controller: true, trigger: 0.7 },
-        { action: 'lock', lockAim: Math.PI, distance: 750, aim: -Math.PI / 2 },
-        { aim: 0.2, controller: true, trigger: 0.7, controllerAim: -Math.PI / 2 });
+        { action: 'lock', lockAim: Math.PI, distance: 750, aim: -Math.PI / 2,
+            mouseLock: { aim: Math.PI, distance: 750 } },
+        { aim: 0.2, controller: true, trigger: 0.7, controllerAim: -Math.PI / 2,
+            mouseLock: { aim: 1.4, distance: 650 } });
     assert.equal(ordered.aim, 0.2);
     assert.equal(ordered.controllerAim, -Math.PI / 2);
     assert.equal(ordered.controller, true);
+    assert.deepEqual(ordered.mouseLock, { aim: 1.4, distance: 650 });
     assert.deepEqual(ordered.actions, [{ value: 'lt-release' }, { value: 'lt-press', lockAim: Math.PI / 2 },
         { value: 'lock', lockAim: Math.PI, distance: 750 }]);
 
@@ -356,17 +365,19 @@ test('co-op transport keeps ordered lock edges and reset drops only unprocessed 
         { action: 'lt-press', lockAim: null, controller: true, trigger: 0.7 },
         { action: 'missile' }, { action: 'unlock' }, { action: 'lt-release', controller: true, trigger: 0.25 });
     assert.deepEqual(released.actions, [{ value: 'missile' }, { value: 'unlock' }, { value: 'lt-release' }]);
+    assert.equal(released.mouseLock, null);
     const disconnected = await sendBatch({ action: 'lt-press', lockAim: 1, controller: true, trigger: 0.7 },
         { action: 'lock', lockAim: 2, distance: 500 }, { action: 'controller-lost' });
     assert.deepEqual(disconnected.actions, [{ value: 'lock', lockAim: 2, distance: 500 }, { value: 'controller-lost' }]);
 
     const reset = await sendBatch({ action: 'ability:Space' }, { action: 'utility:Boost', shopOpen: true },
         { action: 'reset', forward: -1, aim: 1, controllerAim: 0, controller: true, trigger: 1,
-            cancelBrake: true, fire: true, hook: true, magnet: true });
+            cancelBrake: true, fire: true, hook: true, magnet: true, mouseLock: { aim: 1, distance: 350 } });
     assert.deepEqual(reset.actions, [{ value: 'utility:Boost' }, { value: 'reset' }]);
     assert.deepEqual([reset.forward, reset.aim, reset.controllerAim, reset.trigger,
         reset.cancelBrake, reset.fire, reset.hook, reset.magnet], [0, null, null, 0, false, false, false, false]);
     assert.equal(reset.controller, true);
+    assert.equal(reset.mouseLock, null);
 });
 
 test('co-op preserves the initialized world when the final seat expires', () => {
@@ -555,7 +566,7 @@ test('co-op input timeout and last-pilot disconnect clear locks before resume', 
     pilot.purchasedUtilities['Scrap Magnet'] = true;
     pilot.purchasedUtilities['Beam Hook'] = true;
     const sendLock = seq => socket.send(JSON.stringify({ ...neutralInput, seq, action: 'lock',
-        aim: 0, lockAim: 0, distance: 350, hook: true, magnet: true }));
+        aim: 0, lockAim: 0, distance: 350, mouseLock: { aim: 0, distance: 350 }, hook: true, magnet: true }));
     socket.send(JSON.stringify({ type: 'ack', tick: admitted.tick }));
     sendLock(0);
     await waitForLock(true);
@@ -1058,10 +1069,13 @@ test('co-op resolves ordered requests using each lock source and isolates contro
     const ltLock = { value: 'lt-press', lockAim: -Math.PI / 2 };
     const ltMiss = { value: 'lt-press', lockAim: Math.PI / 2 };
     const ltRelease = { value: 'lt-release' };
-    const controllerHeld = { controller: true, trigger: 0.65, aim: 0, controllerAim: Math.PI / 2 };
-    const step = (first, second = neutralInput) => simulation.step(dt, new Map([[1, first], [2, second]]));
+    const mouseRelease = { value: 'unlock' };
+    const westHold = { aim: mouseLock.lockAim, distance: mouseLock.distance };
+    const missHold = { aim: mouseMiss.lockAim, distance: mouseMiss.distance };
+    const controllerHeld = { controller: true, trigger: 0.65, aim: 0, controllerAim: Math.PI / 2, mouseLock: westHold };
+    const step = (first, second = { mouseLock: westHold }) => simulation.step(dt, new Map([[1, first], [2, second]]));
 
-    step({ controller: true, trigger: 0 }, { actions: [mouseLock] });
+    step({ controller: true, trigger: 0, mouseLock: null }, { mouseLock: westHold, actions: [mouseLock] });
     step({ ...controllerHeld, actions: [ltLock, mouseLock] });
     assert.equal(pilot.lockedAimTarget, west, 'later successful mouse request wins');
     assert.equal(pilot.aimLockSource, 'mouse');
@@ -1075,27 +1089,28 @@ test('co-op resolves ordered requests using each lock source and isolates contro
     step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
     assert.equal(pilot.lockedAimTarget, north, 'deliberate later search success transfers the lock');
 
-    step({ ...controllerHeld, actions: [{ value: 'unlock' }, mouseMiss] });
+    step({ ...controllerHeld, mouseLock: missHold, actions: [mouseRelease, mouseMiss] });
     assert.equal(pilot.lockedAimTarget, north, 'RMB release and a new miss preserve the LT lock');
-    step({ ...controllerHeld, actions: [ltRelease, mouseLock, ltLock] });
+    step({ ...controllerHeld, actions: [mouseRelease, ltRelease, mouseLock, ltLock] });
     assert.equal(pilot.lockedAimTarget, north, 'a later LT request uses its captured direction');
     assert.equal(pilot.aimLockSource, 'controller');
 
-    step({ aim: 0, strafe: 1, axes: 'ABSOLUTE', actions: [{ value: 'controller-lost' }] });
+    step({ aim: 0, strafe: 1, axes: 'ABSOLUTE', mouseLock: null,
+        actions: [mouseRelease, { value: 'controller-lost' }] });
     assert.equal(pilot.lockedAimTarget, null);
     assert.ok(pilot.vx > 0, 'controller loss preserves new keyboard thrust');
     assert.equal(guest.lockedAimTarget, west);
     assert.equal(guest.aimLockSource, 'mouse');
-    step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
+    step({ ...controllerHeld, mouseLock: null, controllerAim: -Math.PI / 2 });
     assert.equal(pilot.lockedAimTarget, null, 'reconnecting with an already held LT requires release');
 
-    step({ ...controllerHeld, actions: [ltRelease, ltMiss] });
+    step({ ...controllerHeld, mouseLock: null, actions: [ltRelease, ltMiss] });
     assert.equal(pilot.controllerAimLockPhase, 'SEARCHING');
     step({ ...controllerHeld, controllerAim: -Math.PI / 2, actions: [mouseLock] });
     assert.equal(pilot.lockedAimTarget, west, 'a successful mouse request cancels the older LT search');
     step({ ...controllerHeld, controllerAim: -Math.PI / 2 });
     assert.equal(pilot.lockedAimTarget, west);
-    step({ aim: 0, actions: [{ value: 'controller-lost' }] });
+    step({ aim: 0, mouseLock: westHold, actions: [{ value: 'controller-lost' }] });
     assert.equal(pilot.lockedAimTarget, west, 'controller loss preserves its pilot’s mouse-owned lock');
 });
 
