@@ -113,6 +113,14 @@
       }
       
       #game-container canvas { display: block; touch-action: none; -webkit-user-select: none; user-select: none; }
+      #world-map-overlay {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 1;
+      }
       #menu-overlay {
         position: absolute;
         top: 0;
@@ -599,6 +607,7 @@
   </head>
   <body>
     <div id="game-container"></div>
+    <canvas id="world-map-overlay" role="img" aria-label="Adventure world map" hidden></canvas>
     <div id="custom-cursor"></div>
     <div id="menu-overlay">
       <div id="main-menu">
@@ -769,6 +778,7 @@
             <li>Hold right mouse or LT to sweep and lock on. Release to clear or retry.</li>
             <li>A faint laser sight shows while searching or using Beam Hook (1 or Y)</li>
             <li>All missiles seek the Locked On target</li>
+            <li>Press M or D-pad Down to toggle the world map while flying</li>
           </ul>
           <button class="menu-button help-back-button" id="btn-help-back">BACK</button>
         </div>

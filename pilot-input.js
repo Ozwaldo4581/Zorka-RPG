@@ -3,6 +3,7 @@ export const LT_ACQUIRE_THRESHOLD = 0.65;
 export const LT_RELEASE_THRESHOLD = 0.25;
 const STICK_AIM_ACTIVITY = 0.05;
 const STICK_AIM_NEUTRAL = 0.10;
+const WORLD_MAP_BUTTON = 13; // Standard gamepad D-pad Down
 
 export const KEYBOARD_PILOT_ACTIONS = Object.freeze({
     KeyE: 'missile', KeyR: 'reload', Space: 'ability:Space', KeyQ: 'ability:KeyQ',
@@ -99,6 +100,7 @@ export function createPilotInput() {
                 && (!enabled || (blockedButtons[index] ?? primeButtons)));
             if (pad) primeButtons = false;
             const pressed = index => nextButtons[index] && !blockedButtons[index];
+            const worldMapPressed = enabled && pressed(WORLD_MAP_BUTTON) && !buttons[WORLD_MAP_BUTTON];
             for (const [index, action] of controllerActions) {
                 if (enabled && pressed(index) && !buttons[index]) gamepadActions.add(action);
             }
@@ -147,6 +149,7 @@ export function createPilotInput() {
                 cancelBrake,
                 touch: enabled && Boolean(touch?.movementActive),
                 fire: enabled && Boolean(mouseFire || touch?.fireHeld || pressed(7)),
+                worldMapPressed: Boolean(worldMapPressed),
                 magnet: enabled && Boolean(hasKey('Tab') || pressed(5)),
                 hook: enabled && Boolean(hasKey('Digit1') || pressed(3)),
                 controller: Boolean(pad),

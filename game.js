@@ -305,6 +305,8 @@ export class Game {
             this.canvas = document.createElement('canvas');
             this.ctx = this.canvas.getContext('2d');
             this.container.appendChild(this.canvas);
+            this.worldMapCanvas = document.getElementById('world-map-overlay');
+            this.worldMapContext = this.worldMapCanvas?.getContext('2d');
         }
 
         this.gameState = 'SPLASH'; // Start with Splash
@@ -1002,9 +1004,14 @@ export class Game {
                 if (e.code === 'Escape' && !e.repeat) this.closeAdventureShop();
                 return;
             }
-            if (this.coopViewActive) return;
             const target = e.target;
             const isEditable = target?.isContentEditable || target?.matches?.('input, textarea, select, [role="textbox"]');
+            if (e.code === 'KeyM' && this.gameState === GAME_MODE.EXPERIMENTAL) {
+                const isShortcut = e.altKey || e.ctrlKey || e.metaKey;
+                if (!e.repeat && !isEditable && !isShortcut && this.toggleWorldMap()) e.preventDefault();
+                return;
+            }
+            if (this.coopViewActive) return;
             if (e.code === 'Tab') {
                 if (this.canAcceptGameplayInput() && !isEditable) {
                     if (!e.repeat) this.keys.Tab = true;
@@ -1840,6 +1847,19 @@ export class Game {
             && (Boolean(this.coopPilots) || (!this.players?.[0]?.isDead && !this.players?.[0]?.isEliminated));
     }
 
+    toggleWorldMap() {
+        const map = this.worldMapCanvas;
+        const pilot = this.players[0];
+        if (!map || this.gameState !== GAME_MODE.EXPERIMENTAL || !pilot || pilot.isDead || pilot.isEliminated) return false;
+        const acceptsInput = this.coopViewActive
+            ? !this.isShopMenuOpen && !this.isPauseMenuOpen && !this.optionsOpenedFromPause && !this.activeModal
+                && document.activeElement === this.canvas && document.hasFocus() && !document.hidden
+            : this.canAcceptGameplayInput();
+        if (!acceptsInput) return false;
+        map.hidden = !map.hidden;
+        return true;
+    }
+
     handleTouchPointerDown(event) {
         if (event.pointerType !== 'touch') return false;
         const point = this.getDesignPoint(event);
@@ -2306,6 +2326,7 @@ export class Game {
     }
 
     clearExperimentalState() {
+        if (this.worldMapCanvas) this.worldMapCanvas.hidden = true;
         if (this.camera && this.experimentalCameraState?.previousZoom) {
             this.camera.zoom = this.experimentalCameraState.previousZoom;
             this.camera.useWrappedWorld();
@@ -2758,6 +2779,7 @@ export class Game {
             player.y = spawn.y;
             player.roomId = room.id;
             Game.prototype.indexExperimentalEntity.call(this, 'players', player);
+            Game.prototype.recordExperimentalRoomDiscovery.call(this, player);
         });
         for (const roomId of this.experimentalEncounterStates.keys()) {
             Game.prototype.spawnOrdinaryExperimentalRoomNPCs.call(this, roomId);
@@ -3094,6 +3116,12 @@ export class Game {
             document.getElementById('experimental-profile-error').textContent = error.message;
             return false;
         }
+    }
+
+    recordExperimentalRoomDiscovery(player) {
+        if (this.coopViewActive || player.isNPC || !player.roomId || player.discoveredRoomIds.has(player.roomId)) return;
+        player.discoveredRoomIds.add(player.roomId);
+        Game.prototype.saveExperimentalProfile.call(this, player);
     }
 
     saveExperimentalProfile(player) {
@@ -3757,6 +3785,7 @@ export class Game {
             pad: gamepad,
             touch: this.touch ? this.getTouchIntent() : null
         });
+        if (input.worldMapPressed) this.toggleWorldMap();
         const actions = this.pilotInput.takeActions();
         const mouseLocks = this.mouseLockActions?.splice(0) || [];
         if (!enabled) player.resetAimLockInput();
@@ -3868,6 +3897,10 @@ export class Game {
         
         this.canvas.width = DESIGN_WIDTH * this.scale;
         this.canvas.height = DESIGN_HEIGHT * this.scale;
+        if (this.worldMapCanvas) {
+            this.worldMapCanvas.width = screenWidth;
+            this.worldMapCanvas.height = screenHeight;
+        }
         
         this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
 
@@ -4629,6 +4662,7 @@ export class Game {
                 Game.prototype.unindexExperimentalEntity.call(this, 'players', player, previousRoomId);
                 player.roomId = candidateId;
                 Game.prototype.indexExperimentalEntity.call(this, 'players', player);
+                Game.prototype.recordExperimentalRoomDiscovery.call(this, player);
                 break;
             }
         }
@@ -4887,6 +4921,7 @@ export class Game {
                 player.color = chooseDifferentPlayerColor(humanColor);
                 player.rollAggression();
             } else {
+                Game.prototype.recordExperimentalRoomDiscovery.call(this, player);
                 // A co-op seat keeps its faction color through respawn.
                 if (!this.coopPilots) player.color = chooseDifferentPlayerColor(player.color);
                 player.startExperimentalRespawnPhase(spawn.x, spawn.y);
@@ -6012,6 +6047,21 @@ export class Game {
         }
 
         if (this.gameState !== 'MENU') {
+            const usesRooms = this.gameState === GAME_MODE.EXPERIMENTAL;
+            const mapContext = {
+                usesRooms,
+                owner: this.players[0],
+                ownerPosition: this.coopLocalDrawPose,
+                mouseFiringPlayer: this.getHudMouseFiringPlayer(),
+                rooms: this.experimentalRooms,
+                doors: this.experimentalDoors,
+                gameMode: this.gameState,
+                shop: usesRooms ? ADVENTURE_SHOP : null,
+                profileName: this.coopViewActive ? this.players[0]?.name : usesRooms
+                    && Number.isInteger(this.selectedExperimentalProfileSlot)
+                    ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)?.name || null
+                    : null
+            };
             this.hud.draw(
                 this.ctx,
                 this.players,
@@ -6019,22 +6069,13 @@ export class Game {
                 this.camera,
                 this.gameState === 'PVP',
                 this.swapUI,
-                {
-                    usesRooms: this.gameState === GAME_MODE.EXPERIMENTAL,
-                    owner: this.players[0],
-                    mouseFiringPlayer: this.getHudMouseFiringPlayer(),
-                    rooms: this.experimentalRooms,
-                    lockedShortcutDoors: this.gameState === GAME_MODE.EXPERIMENTAL
-                        ? this.getExperimentalLockedShortcutDoors() : [],
-                    hazards: this.hazards,
-                    gameMode: this.gameState,
-                    shop: this.gameState === GAME_MODE.EXPERIMENTAL ? ADVENTURE_SHOP : null,
-                    profileName: this.coopViewActive ? this.players[0]?.name : this.gameState === GAME_MODE.EXPERIMENTAL
-                        && Number.isInteger(this.selectedExperimentalProfileSlot)
-                        ? this.experimentalProfiles.getProfile(this.selectedExperimentalProfileSlot)?.name || null
-                        : null
-                }
+                mapContext
             );
+            if (usesRooms && this.worldMapContext && !this.worldMapCanvas.hidden) {
+                const { width, height } = this.worldMapCanvas;
+                this.worldMapContext.clearRect(0, 0, width, height);
+                this.hud.drawWorldMap(this.worldMapContext, mapContext, { width, height });
+            }
         }
 
         this.drawExperimentalMessages(this.ctx);

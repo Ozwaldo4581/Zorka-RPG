@@ -34,6 +34,8 @@ Death has a meaningful cost, but Adventure is not a one-life Arcade run. The pla
 
 Adventure spans nine sectors connected by physical hallways. The normal route is open to pilots at any character level. Pilots open the Blue, Green and Magenta shortcuts to Sector 1 by approaching the entrances in Sectors 4, 6 and 8 respectively. Each unlock lets that pilot use the shortcut in either direction and persists with their Adventure save or co-op pilot session.
 
+The HUD minimap shows the pilot's position and navigation geometry in their current room or hallway. During flight, toggle the world map with keyboard **M** or controller **D-pad Down** while continuing to fly and fight. The world map reveals rooms and hallways as that pilot physically enters them, beginning in Sector 1. Both maps use the pilot's ship color for their position marker. Room discovery survives death and persists with the solo profile or a resumed co-op seat.
+
 Sector 1 provides the starter asteroid fields and level-one Spraaks. Most Spraaks seek asteroid cover when threatened. A damaging attack makes a defensive Spraak aggressive for the rest of its life and can draw its first retaliation. Some Spraaks are aggressive from the start. Regional Spraaks use sector level.
 
 Sectors 2–8 increase ordinary ship population and level by sector. Hostile ships can approach directly, orbit, strafe, or break away and return. They sometimes use a brief target lock. An ordinary ship that matches a pilot’s color is friendly to that pilot. Both are protected from each other’s locks and weapon damage. Ordinary ships hostile to the pilot ignore one another, even if their colors differ. A same-color ally and a hostile ordinary ship can fight each other. Ordinary ships return 30 seconds after destruction, even when no pilot is nearby.
@@ -62,6 +64,6 @@ The developer decides new gameplay goals, major world expansion, progression red
 
 ## Private Adventure co-op playtest
 
-Up to four allied pilots share one Adventure world and start with fresh session-only progression. Pilots can fly in different sectors while others shop or fight. Weapon attacks cannot hurt allied pilots. Kill credit goes to the credited pilot and each pickup can be collected once. A pilot who dies loses their own Scrap and receives their own respawn and recovery Specter while the shared world continues.
+Up to four allied pilots share one Adventure world and start with fresh session-only progression. Pilots can fly in different sectors while others shop or fight. Each keeps their own room discoveries and map controls. Weapon attacks cannot hurt allied pilots. Kill credit goes to the credited pilot and each pickup can be collected once. A pilot who dies loses their own Scrap and receives their own respawn and recovery Specter while the shared world continues.
 
 Each pilot’s color determines their own relationship with ordinary ships. Two ordinary ships can fight if at least one participating pilot is friendly with one and hostile to the other. Two ships hostile to every participating pilot ignore each other. Pilots count toward these relationships across sectors, through respawn, and while holding a reserved seat after disconnecting.

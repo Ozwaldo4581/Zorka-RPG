@@ -105,11 +105,9 @@ test('solo shop suppresses flight inputs while asteroid orbits and hazard damage
     assert.equal(pilot.spawnImmunityTimer, 0);
 });
 
-test('Adventure minimap uses an undistorted full-world projection', () => {
+test('Adventure minimap projects the pilot position proportionally within the current room', () => {
   const [room] = createExperimentalOpenWorldAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT);
   const owner = { id: 1, x: 4800, y: 2700, roomId: room.id };
-  const nearby = { id: 2, x: owner.x + 960, y: owner.y + 540, roomId: room.id };
-  const distant = { id: 3, x: room.bounds.right - 1, y: owner.y, roomId: room.id };
   const arcs = [];
   const ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 0,
@@ -118,18 +116,23 @@ test('Adventure minimap uses an undistorted full-world projection', () => {
     arc(x, y, radius) { arcs.push({ x, y, radius }); }
   };
 
-  HUD.prototype.drawMinimap.call({}, ctx, [owner, nearby, distant], [], {}, false, {
+  const draw = () => HUD.prototype.drawMinimap.call({}, ctx, [owner], [], {}, false, {
     usesRooms: true, owner, rooms: [room], hazards: []
   });
+  draw();
+  assert.deepEqual(arcs, [{ x: 1740, y: 970, radius: 4 }]);
+  owner.x += 960;
+  owner.y += 540;
+  draw();
 
-  assert.equal(arcs.length, 3, 'every marker in the game world is visible');
-  assert.equal((arcs[1].x - arcs[0].x) / 960, (arcs[1].y - arcs[0].y) / 540,
+  const horizontalScale = (arcs[1].x - arcs[0].x) / 960;
+  const verticalScale = (arcs[1].y - arcs[0].y) / 540;
+  assert.ok(horizontalScale > 0);
+  assert.ok(Math.abs(horizontalScale - verticalScale) < 1e-10,
     'one uniform projection scale preserves geometry');
-  assert.deepEqual([owner.x, owner.y, nearby.x, nearby.y, distant.x, distant.y],
-    [4800, 2700, 5760, 3240, room.bounds.right - 1, 2700]);
 });
 
-test('Adventure minimap excludes Spraaks without changing canonical players', () => {
+test('Adventure minimap excludes enemies, other pilots and hazards without changing canonical entities', () => {
   const [room] = createExperimentalOpenWorldAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT);
   const human = { id: 1, x: 4800, y: 2700, roomId: room.id, color: '#00ffff' };
   const npc = { id: 2, x: 5000, y: 2700, roomId: room.id, color: '#ff00ff', isNPC: true };
@@ -137,7 +140,10 @@ test('Adventure minimap excludes Spraaks without changing canonical players', ()
     id: 0, x: 5200, y: 2700, roomId: room.id, color: '#ffffff', isNPC: true,
     entityType: SPRAAK_ENTITY_TYPE
   };
-  const canonicalPlayers = [human, npc, spraak];
+  const otherPilot = { id: 3, x: 5400, y: 2700, roomId: room.id, color: '#99ff00' };
+  const canonicalPlayers = [human, npc, spraak, otherPilot];
+  const hazards = [{ x: 4800, y: 2400, roomId: room.id }];
+  const asteroids = [{ x: 4800, y: 2000, radius: 100, roomId: room.id }];
   const markerColors = [];
   const ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 0,
@@ -146,11 +152,12 @@ test('Adventure minimap excludes Spraaks without changing canonical players', ()
     fill() { markerColors.push(this.fillStyle); }
   };
 
-  HUD.prototype.drawMinimap.call({}, ctx, canonicalPlayers, [], {}, false, {
-    usesRooms: true, owner: human, rooms: [room], hazards: []
+  HUD.prototype.drawMinimap.call({}, ctx, canonicalPlayers, asteroids, {}, false, {
+    usesRooms: true, owner: human, rooms: [room], hazards
   });
 
-  assert.deepEqual(markerColors, [human.color, npc.color]);
-  assert.equal(canonicalPlayers.includes(spraak), true, 'Spraak remains in the canonical source collection');
-  assert.equal(canonicalPlayers.length, 3);
+  assert.deepEqual(markerColors, [human.color]);
+  assert.deepEqual(canonicalPlayers, [human, npc, spraak, otherPilot]);
+  assert.equal(hazards.length, 1);
+  assert.equal(asteroids.length, 1);
 });

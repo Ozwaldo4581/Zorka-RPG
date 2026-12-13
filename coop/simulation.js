@@ -43,6 +43,7 @@ export function createCoopSimulation({ now } = {}) {
                 pilot.y = (room.bounds.top + room.bounds.bottom) / 2;
                 game.players.push(pilot);
                 game.indexExperimentalEntity('players', pilot);
+                game.recordExperimentalRoomDiscovery(pilot);
             }
             const camera = new Camera();
             camera.useDirectWorld();
@@ -81,6 +82,7 @@ export function createCoopSimulation({ now } = {}) {
             return {
                 pilot: entityId(pilot),
                 unlockedShortcutIds: [...(pilot?.unlockedShortcutIds || [])],
+                discoveredRoomIds: [...(pilot?.discoveredRoomIds || [])],
                 shopAvailable: game.canUseAdventureShop(pilot),
                 ...describeAdventureView(game, areaIds, entityId),
                 events: events.filter(event => event.sequence > afterEvent && (areaIds.has(event.roomId)

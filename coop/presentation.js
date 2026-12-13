@@ -5,6 +5,7 @@ import { Satellite, SpaceDebris } from '../entities/hazards.js';
 import { Spraak, SPRAAK_ENTITY_TYPE } from '../entities/spraak.js';
 import { DEFAULT_GAMEPLAY_ZOOM } from '../camera.js';
 import { drawExplosionEffect, drawFloatingTextEffect } from '../ui/adventure_effects.js';
+import { normalizeExperimentalRoomIds } from '../world/experimental_rooms.js';
 
 const shipFields = [
     'name', 'entityType', 'vx', 'vy', 'currentHP', 'maxHP', 'shieldCharges', 'maxShieldCharges',
@@ -106,6 +107,7 @@ export function applyAdventureView(game, frame) {
     const pilot = entities.get(frame.pilot);
     if (!pilot) return;
     pilot.unlockedShortcutIds = new Set(frame.unlockedShortcutIds);
+    pilot.discoveredRoomIds = new Set(normalizeExperimentalRoomIds(frame.discoveredRoomIds));
     game.players = [pilot, ...players.filter(player => player !== pilot)];
     game.projectiles = frame.projectiles.map(record => hydrate(record, Projectile.prototype));
     game.asteroids = frame.asteroids.map(record => hydrate(record, Asteroid.prototype));

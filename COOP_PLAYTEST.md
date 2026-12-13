@@ -2,7 +2,7 @@
 
 The host needs Node.js and the same checkout as the browser build. Install dependencies from the repository root with `npm ci`. For a local developer run, start `npm run host:coop` and use `npm run dev` in a separate terminal. Open the Vite page, choose **Join Co-op**, enter the printed room code and private host claim, and share the room code after you join.
 
-Run the same revision on the host and browsers with protocol v9. Start in the center of Sector 1. Check that Emergency Brake appears in the HUD and press **Q** or Xbox **LB** to slow down on the first flight. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. Check that the Utilities tab omits Emergency Brake. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
+Run the same revision on the host and browsers with protocol v10. Start in the center of Sector 1. Check that Emergency Brake appears in the HUD and press **Q** or Xbox **LB** to slow down on the first flight. Fly south through the normal hallway to Sector 2, or northwest to the cyan shop marker. Brake in the ring and press **Space**, controller **A**, or **Open Shop**. Check that the Utilities tab omits Emergency Brake. A pilot in the shop can switch tabs and purchase while the guest keeps flying. Check that Scrap and the purchased upgrade change only for the buyer.
 
 ## Mixed input and target-lock playtest
 
@@ -15,6 +15,13 @@ Run the same revision on the host and browsers with protocol v9. Start in the ce
 7. Open and close the shop or move focus away while searching or holding Beam Hook. Check that the sight clears and a fresh press works on return. Rejoin from the same tab to check lock cleanup, sight cleanup and seat recovery after a connection loss.
 
 The host owns lock acquisition, facing and firing. A host-confirmed lock controls the displayed facing while locked. The co-op touch controls support movement and firing. Touch hold-to-lock is available in solo Adventure.
+
+## Navigation maps playtest
+
+1. Connect a controller and join with two fresh pilots. Both HUD minimaps should show Sector 1 and their own ship marker. Focus the game and open the world map on one browser with **M**. Confirm the other browser stays closed. Hold **M** to check that it toggles once, then close and reopen with **D-pad Down**. Confirm D-pad Down still navigates the existing menus.
+2. Fly one pilot south through the normal hallway into Sector 2 with the world map closed. Leave the other pilot in Sector 1. Check the first pilot's minimap during the hallway crossing, then open both world maps and compare discovery. Only the traveling pilot should see Sector 2. Check that the ship marker updates as each pilot moves and that no other ships appear as markers.
+3. While the world map is open, keep moving, aiming and firing. Toggle it during an active target lock and while holding a utility. Check that both continue through the toggle.
+4. Return the traveler to Sector 1 and check that Sector 2 stays revealed. Repeat after the traveler dies and respawns. Disconnect and resume the same seat within 30 seconds to check that the area history follows that pilot. Check a fresh seat starts with Sector 1 revealed.
 
 ## Enemy behavior and faction playtest
 
