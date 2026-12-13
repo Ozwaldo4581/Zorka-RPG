@@ -241,7 +241,7 @@ test('each shortcut opens independently at its original far-side approach and su
     assert.equal(game.getExperimentalLockedShortcutDoors().length, 0);
 });
 
-test('world and minimap use the receiving pilot’s colored entrance barriers', () => {
+test('world and local minimap use the receiving pilot’s colored entrance barriers', () => {
     const game = makeGame();
     const sector1 = game.getExperimentalRoom(roomId(1));
     const [blue, green, magenta] = game.experimentalRooms.filter(area => area.shortcut).map(area => area.shortcut);
@@ -252,7 +252,7 @@ test('world and minimap use the receiving pilot’s colored entrance barriers', 
     const strokes = [];
     const ctx = {
         save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {},
-        fillRect() {}, strokeRect() {}, arc() {}, fill() {},
+        fillRect() {}, strokeRect() {}, arc() {}, fill() {}, rect() {}, clip() {},
         stroke() { strokes.push([this.strokeStyle, this.lineWidth]); }
     };
     for (const [owner, expected] of [[pilot, [green.color, magenta.color]], [guest, [blue.color, green.color, magenta.color]]]) {
@@ -262,7 +262,7 @@ test('world and minimap use the receiving pilot’s colored entrance barriers', 
         assert.deepEqual([...new Set(strokes.filter(([, width]) => width === 10).map(([color]) => color))].sort(), expected.sort());
         strokes.length = 0;
         HUD.prototype.drawMinimap.call({}, ctx, game.players, [], {}, false, {
-            usesRooms: true, owner, rooms: game.experimentalRooms, lockedShortcutDoors: game.getExperimentalLockedShortcutDoors()
+            usesRooms: true, owner, rooms: game.experimentalRooms, doors: game.experimentalDoors
         });
         assert.deepEqual([...new Set(strokes.filter(([, width]) => width === 2).map(([color]) => color))].sort(), expected);
     }
@@ -332,21 +332,35 @@ test('Adventure saves confirmed access per slot and restores it after personal r
     assert.deepEqual([...game.getHumanPlayer().unlockedShortcutIds], [green, blue]);
 });
 
-test('the Adventure minimap projects walls from the shared open-world areas', () => {
+test('the Adventure minimap immediately projects only the current area’s canonical walls', () => {
     const game = makeGame();
     const owner = { id: 1, x: 4800, y: 2700, roomId: roomId(1) };
     const coverSegments = [];
     let start;
     const ctx = {
         fillRect() {}, strokeRect() {}, beginPath() {}, stroke() {}, fill() {}, arc() {},
+        save() {}, restore() {}, rect() {}, clip() {},
         moveTo(x, y) { start = [x, y]; },
         lineTo(x, y) { if (this.strokeStyle === '#00ffff') coverSegments.push([start, [x, y]]); }
     };
-    HUD.prototype.drawMinimap.call({}, ctx, [owner], [], {}, false, {
-        usesRooms: true, owner, rooms: game.experimentalRooms, hazards: []
-    });
-    assert.equal(coverSegments.length, game.experimentalRooms.reduce((total, area) => total + area.walls.length, 0));
-    assert.ok(coverSegments.every(segment => segment.flat().every(Number.isFinite)));
+    const sequences = [];
+    for (const id of [roomId(1), corridorId(1, 2), roomId(2)]) {
+        const area = game.getExperimentalRoom(id);
+        Object.assign(owner, {
+            roomId: id,
+            x: (area.bounds.left + area.bounds.right) / 2,
+            y: (area.bounds.top + area.bounds.bottom) / 2
+        });
+        coverSegments.length = 0;
+        HUD.prototype.drawMinimap.call({}, ctx, [owner], [], {}, false, {
+            usesRooms: true, owner, rooms: game.experimentalRooms, doors: game.experimentalDoors
+        });
+        assert.equal(coverSegments.length, area.walls.length);
+        assert.ok(coverSegments.every(segment => segment.flat().every(Number.isFinite)));
+        sequences.push([...coverSegments]);
+    }
+    assert.notDeepEqual(sequences[0], sequences[1]);
+    assert.notDeepEqual(sequences[1], sequences[2]);
 });
 
 test('the co-op host advances a pilot across an open entrance independently of a pilot in another sector', () => {

@@ -1,5 +1,7 @@
 import { UTILITY_IDS, UTILITY_PRESENTATION } from '../entities/player.js';
 import { SPRAAK_ENTITY_TYPE } from '../entities/spraak.js';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, WORLD_HEIGHT, WORLD_WIDTH } from '../world_config.js';
+import { drawLocalNavigationMap, drawWorldNavigationMap } from './navigation-map.js';
 
 export class HUD {
     constructor() {
@@ -575,11 +577,11 @@ export class HUD {
     }
 
     drawMinimap(ctx, players, asteroids, camera, swapUI = false, minimapContext = null) {
-        const DESIGN_WIDTH = 1920;
-        const DESIGN_HEIGHT = 1080;
-        const WORLD_WIDTH = DESIGN_WIDTH * 9;
-        const WORLD_HEIGHT = DESIGN_HEIGHT * 9;
-        
+        if (minimapContext?.usesRooms) {
+            drawLocalNavigationMap(ctx, swapUI, minimapContext);
+            return;
+        }
+
         const mapWidth = 320;
         const mapHeight = mapWidth * (WORLD_HEIGHT / WORLD_WIDTH);
         const padding = 20;
@@ -587,37 +589,8 @@ export class HUD {
         // Swapped Logic: Minimap at bottom-left if swapUI is true
         const x = swapUI ? padding : (DESIGN_WIDTH - mapWidth - padding);
         const y = DESIGN_HEIGHT - mapHeight - padding;
-        const room = minimapContext?.usesRooms
-            ? minimapContext.rooms?.find(candidate => candidate.id === minimapContext.owner?.roomId)
-            : null;
-        const usesRoom = Boolean(minimapContext?.usesRooms && room);
         const scale = mapWidth / WORLD_WIDTH;
-        const topologyAreas = usesRoom ? minimapContext.rooms : [];
-        const topologyBounds = usesRoom ? topologyAreas.reduce((bounds, area) => ({
-            left: Math.min(bounds.left, area.bounds.left),
-            right: Math.max(bounds.right, area.bounds.right),
-            top: Math.min(bounds.top, area.bounds.top),
-            bottom: Math.max(bounds.bottom, area.bounds.bottom)
-        }), { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity }) : null;
-        const topologyScale = usesRoom ? Math.min(
-            mapWidth / (topologyBounds.right - topologyBounds.left),
-            mapHeight / (topologyBounds.bottom - topologyBounds.top)
-        ) : scale;
-        const topologyOffsetX = usesRoom
-            ? x + (mapWidth - (topologyBounds.right - topologyBounds.left) * topologyScale) / 2 : x;
-        const topologyOffsetY = usesRoom
-            ? y + (mapHeight - (topologyBounds.bottom - topologyBounds.top) * topologyScale) / 2 : y;
-        const positionOnMap = entity => usesRoom
-            ? {
-                x: topologyOffsetX + (entity.x - topologyBounds.left) * topologyScale,
-                y: topologyOffsetY + (entity.y - topologyBounds.top) * topologyScale
-            }
-            : { x: x + entity.x * scale, y: y + entity.y * scale };
-        const mapAreaIds = new Set(topologyAreas.map(area => area.id));
-        const belongsOnMap = entity => !minimapContext?.usesRooms
-            || (usesRoom && mapAreaIds.has(entity.roomId)
-                && entity.x >= topologyBounds.left && entity.x <= topologyBounds.right
-                && entity.y >= topologyBounds.top && entity.y <= topologyBounds.bottom);
+        const positionOnMap = entity => ({ x: x + entity.x * scale, y: y + entity.y * scale });
 
         // Background
         ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
@@ -646,55 +619,17 @@ export class HUD {
         }
         ctx.stroke();
 
-        // Project the shared walls and the local pilot's closed entrances.
-        if (usesRoom) {
-            ctx.strokeStyle = '#00ffff';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            topologyAreas.flatMap(area => area.walls).forEach(wall => {
-                const start = positionOnMap(wall.start);
-                const end = positionOnMap(wall.end);
-                ctx.moveTo(start.x, start.y);
-                ctx.lineTo(end.x, end.y);
-            });
-            ctx.stroke();
-            ctx.lineWidth = 2;
-            for (const door of minimapContext.lockedShortcutDoors || []) {
-                const start = positionOnMap(door.blocker.start);
-                const end = positionOnMap(door.blocker.end);
-                ctx.strokeStyle = door.color;
-                ctx.beginPath();
-                ctx.moveTo(start.x, start.y);
-                ctx.lineTo(end.x, end.y);
-                ctx.stroke();
-            }
-        }
-
         // Asteroids
         ctx.fillStyle = '#444';
         asteroids.forEach(a => {
-            if (!belongsOnMap(a)) return;
             const point = positionOnMap(a);
             ctx.beginPath();
-            ctx.arc(point.x, point.y, Math.max(1, a.radius * (usesRoom ? topologyScale : scale)), 0, Math.PI * 2);
+            ctx.arc(point.x, point.y, Math.max(1, a.radius * scale), 0, Math.PI * 2);
             ctx.fill();
         });
 
-        // Experimental hazards use their authoritative room assignment just like
-        // other room-local minimap markers.
-        if (usesRoom) {
-            ctx.fillStyle = '#888';
-            (minimapContext.hazards || []).forEach(hazard => {
-                if (hazard.isDestroyed || !belongsOnMap(hazard)) return;
-                const point = positionOnMap(hazard);
-                ctx.beginPath();
-                ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
-                ctx.fill();
-            });
-        }
-
         const shop = minimapContext?.shop;
-        if (shop && belongsOnMap(shop)) {
+        if (shop) {
             const point = positionOnMap(shop);
             ctx.strokeStyle = '#00ffff';
             ctx.strokeRect(point.x - 4, point.y - 4, 8, 8);
@@ -704,7 +639,6 @@ export class HUD {
         players.forEach(p => {
             if (p.isDead || p.isEliminated) return;
             if (p.entityType === SPRAAK_ENTITY_TYPE) return;
-            if (!belongsOnMap(p)) return;
             const point = positionOnMap(p);
             ctx.fillStyle = p.isExperimentalFleeingNPC
                 ? '#ffffff'
@@ -723,5 +657,9 @@ export class HUD {
             }
         });
         ctx.restore?.();
+    }
+
+    drawWorldMap(ctx, minimapContext, viewport) {
+        drawWorldNavigationMap(ctx, minimapContext, viewport);
     }
 }

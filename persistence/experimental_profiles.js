@@ -1,4 +1,4 @@
-import { normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
+import { normalizeExperimentalRoomIds, normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
 
 export const EXPERIMENTAL_PROFILE_STORAGE_KEY = 'zorka.experimentalProfiles.v2';
 export const LEGACY_PROFILE_STORAGE_KEY = 'zorka.experimentalProfiles.v1';
@@ -34,6 +34,7 @@ export function normalizeExperimentalProfile(profile, slot) {
         shieldRechargeUpgradeCount: integer(profile.shieldRechargeUpgradeCount),
         newGamePlusCycle: integer(profile.newGamePlusCycle),
         unlockedShortcutIds: normalizeExperimentalShortcutIds(profile.unlockedShortcutIds),
+        discoveredRoomIds: normalizeExperimentalRoomIds(profile.discoveredRoomIds),
         updatedAt: profile.updatedAt || new Date().toISOString()
     };
 }
@@ -88,9 +89,12 @@ export class ExperimentalProfileStore {
     updateProfile(slot, snapshot) {
         this.assertSlot(slot);
         const slots = this.loadSlots();
-        if (!slots[slot]) throw new Error('The selected save no longer exists.');
-        slots[slot] = normalizeExperimentalProfile({ ...slots[slot], ...snapshot, name: slots[slot].name,
-            updatedAt: new Date().toISOString() }, slot);
+        const existing = slots[slot];
+        if (!existing) throw new Error('The selected save no longer exists.');
+        // Exploration is cumulative, including saves made from an older session snapshot.
+        const discoveredRoomIds = [...existing.discoveredRoomIds, ...normalizeExperimentalRoomIds(snapshot?.discoveredRoomIds)];
+        slots[slot] = normalizeExperimentalProfile({ ...existing, ...snapshot, name: existing.name,
+            discoveredRoomIds, updatedAt: new Date().toISOString() }, slot);
         this.persist(slots); return { ...slots[slot] };
     }
     deleteProfile(slot) { this.assertSlot(slot); const slots = this.loadSlots(); slots[slot] = null; this.persist(slots); }

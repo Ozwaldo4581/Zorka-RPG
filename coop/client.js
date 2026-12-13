@@ -106,6 +106,7 @@ export function bindCoopFlightInput(game, normalizeTouchJoystick, transport, pre
                 aimActive: Boolean(touchAim), aimX: touchAim?.x, aimY: touchAim?.y, fireHeld: Boolean(aimPointer)
             }
         });
+        if (intent.worldMapPressed) game.toggleWorldMap();
 
         // Record lock edges before sending the latest held state. Mouse events
         // already collected in this poll precede the newly observed LT edge.

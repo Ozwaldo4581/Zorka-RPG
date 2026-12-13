@@ -139,6 +139,18 @@ export const EXPERIMENTAL_COLLISION_CATEGORY = Object.freeze({
 const point = (x, y) => Object.freeze({ x, y });
 const boundsAt = (left, top, width, height) => Object.freeze({ left, top, right: left + width, bottom: top + height });
 const roomIdFor = roomNumber => `experimental-room-${roomNumber}`;
+const hallwayIdFor = (from, to) => `experimental-hallway-${from}-${to}`;
+const shortcutHallwayIdFor = shortcutId => `experimental-shortcut-hallway-${shortcutId}`;
+const experimentalRoomIds = new Set([
+    EXPERIMENTAL_STARTER_ROOM_ID,
+    ...ROUTE.flatMap(([from, to]) => [roomIdFor(to), hallwayIdFor(from, to)]),
+    ...SHORTCUT_ROUTE.map(({ id }) => shortcutHallwayIdFor(id))
+]);
+
+export function normalizeExperimentalRoomIds(ids) {
+    return Array.isArray(ids) ? [...new Set(ids.filter(id => experimentalRoomIds.has(id)))] : [];
+}
+
 const wall = (id, x1, y1, x2, y2, isTwoSided = false) => Object.freeze({
     id, start: point(x1, y1), end: point(x2, y2), ...(isTwoSided ? { isTwoSided: true } : {})
 });
@@ -335,7 +347,7 @@ export function createExperimentalShortcutDefinitions(roomWidth, roomHeight) {
         const destinationOrigin = nextRoomOrigin(sourceBounds, shortcut.direction, roomWidth, roomHeight);
         const destinationBounds = boundsAt(destinationOrigin.left, destinationOrigin.top, roomWidth, roomHeight);
         const corridorBounds = hallwayBounds(sourceBounds, shortcut.direction);
-        const hallwayId = `experimental-shortcut-hallway-${shortcut.id}`;
+        const hallwayId = shortcutHallwayIdFor(shortcut.id);
         const destinationRoomId = roomIdFor(shortcut.destinationRoomNumber);
         const hallway = { id: hallwayId, bounds: corridorBounds };
         const sourceGeometry = connectionGeometry({ id: sourceRoomId, bounds: sourceBounds }, hallway);
@@ -463,7 +475,7 @@ export function createExperimentalOpenWorldAreas(roomWidth, roomHeight) {
         const destination = createRoomShell(to, left, top, roomWidth, roomHeight);
         rooms.set(to, destination);
 
-        const hallway = createHallwayShell(`experimental-hallway-${from}-${to}`, hallwayBounds(source.bounds, direction));
+        const hallway = createHallwayShell(hallwayIdFor(from, to), hallwayBounds(source.bounds, direction));
         hallways.push(hallway);
         connections.push(createConnection(source, hallway), createConnection(hallway, destination));
     }

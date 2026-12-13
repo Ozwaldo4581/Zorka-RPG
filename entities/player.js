@@ -2,7 +2,7 @@ import { updateNewtonian, checkCollision, nearestWrappedDisplacement, closestPoi
 import { Projectile } from './projectile.js';
 import { DESIGN_WIDTH, DESIGN_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT } from '../world_config.js';
 import { isVisibleForLifetimeWarning } from './lifetime_warning.js';
-import { normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
+import { normalizeExperimentalRoomIds, normalizeExperimentalShortcutIds } from '../world/experimental_rooms.js';
 
 export const PREVIOUS_BALLISTIC_SHOT_INTERVAL = 0.75;
 export const BALLISTIC_SHOT_INTERVAL = PREVIOUS_BALLISTIC_SHOT_INTERVAL / 3;
@@ -125,6 +125,7 @@ export class Player {
         this.shotTimer = 0;
         this.isNPC = false;
         this.unlockedShortcutIds = new Set();
+        this.discoveredRoomIds = new Set();
         this.isExperimentalFleeingNPC = false;
         this.isExperimentalSpawnSpecter = false;
         this.isSpecter = false;
@@ -571,6 +572,7 @@ export class Player {
     getPersistentProgressionSnapshot() {
         return {
             unlockedShortcutIds: [...this.unlockedShortcutIds],
+            discoveredRoomIds: [...this.discoveredRoomIds],
             level: this.level,
             totalXP: this.totalXP,
             pendingLevelUps: this.pendingLevelUps,
@@ -613,6 +615,7 @@ export class Player {
         this.deaths = integer(snapshot?.deaths);
         this.scrap = integer(snapshot?.scrap);
         this.unlockedShortcutIds = new Set(normalizeExperimentalShortcutIds(snapshot?.unlockedShortcutIds));
+        this.discoveredRoomIds = new Set(normalizeExperimentalRoomIds(snapshot?.discoveredRoomIds));
         for (const id of SHOP_WEAPON_IDS) this.weaponPurchaseTiers[id] = integer(snapshot?.weaponPurchaseTiers?.[id]);
         for (const id of UTILITY_IDS) this.purchasedUtilities[id] = snapshot?.purchasedUtilities?.[id] === true;
         for (const id of Object.keys(this.shipUpgrades)) this.shipUpgrades[id] = integer(snapshot?.shipUpgrades?.[id]);
