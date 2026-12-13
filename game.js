@@ -4976,9 +4976,7 @@ export class Game {
         target.hits++;
         if (target.hits >= target.maxHits) {
             target.isDestroyed = true;
-            for (const player of this.players) {
-                if (player.lockedAimTarget === target) player.clearAimLock();
-            }
+            Game.prototype.clearAimLocksForTarget.call(this, target, { destroyed: true });
             // Spatial audio
             const cameras = this.getActiveCameras();
             Game.prototype.playSpatialEvent.call(this, 'explosion', target.x, target.y, target.roomId, cameras);
@@ -5075,7 +5073,7 @@ export class Game {
         projectile.isRemoved = true;
         this.projectileCompactionPending = true;
         Game.prototype.unindexExperimentalEntity.call(this, 'projectiles', projectile);
-        this.clearAimLocksForTarget(projectile);
+        this.clearAimLocksForTarget(projectile, { destroyed: projectile.hasDetonated });
         return true;
     }
 
@@ -5091,9 +5089,10 @@ export class Game {
         return removedCount;
     }
 
-    clearAimLocksForTarget(target) {
+    clearAimLocksForTarget(target, { destroyed = false } = {}) {
+        const resumeSearch = destroyed && this.gameState === GAME_MODE.EXPERIMENTAL;
         for (const player of this.players) {
-            if (player.lockedAimTarget === target) player.clearAimLock();
+            if (player.lockedAimTarget === target) player.clearAimLock(undefined, { resumeSearch });
         }
     }
 
@@ -5240,7 +5239,7 @@ export class Game {
         player.resetAimLockInput();
         player.clearUtilityIntents();
         if (!player.isNPC && player.id === 1 && !this.coopPilots) Game.prototype.resetLockInputs.call(this);
-        this.clearAimLocksForTarget(player);
+        this.clearAimLocksForTarget(player, { destroyed: true });
         player.respawnTimer = player.noRespawn ? 0 : 2;
 
         if (this.gameState === GAME_MODE.EXPERIMENTAL && player.isNPC && player.isOrdinaryExperimentalNPC) {

@@ -753,13 +753,16 @@ export class Player {
         this.shieldRechargeTimer = 0;
     }
 
-    clearAimLock(source) {
+    clearAimLock(source, { resumeSearch = false } = {}) {
         if (source !== undefined && source !== this.aimLockSource) return;
         const phase = HELD_AIM_LOCK_PHASES[this.aimLockSource];
-        if (phase && this[phase] === 'ACQUIRED') this[phase] = 'AWAITING_RELEASE';
         this.lockedAimTarget = null;
         this.aimLockSource = null;
         this.npcTacticalLockTimer = 0;
+        if (phase && this[phase] === 'ACQUIRED') {
+            // The next input update handles release or reset before searching again.
+            this[phase] = resumeSearch ? 'SEARCHING' : 'AWAITING_RELEASE';
+        }
     }
 
     resetAimLockInput() {

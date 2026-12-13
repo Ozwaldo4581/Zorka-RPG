@@ -20,7 +20,7 @@ Every pilot starts with Emergency Brake. Press **Q** or Xbox **LB** to slow the 
 
 Danger comes from enemy ships, hazards and lethal asteroid cover. Positioning, shields, HP recovery, owner-specific aim locks, ammunition and reloads should remain understandable. A valid lock turns the ship toward its target as both move. Manual aim resumes when the lock clears. Weapon families have distinct behavior and cadence; firing and reload restrictions must communicate meaningful choices. Feedback should distinguish hits, shield loss, damage, destruction and rewards without obscuring action.
 
-Hold right mouse or LT to sweep for an eligible target in solo or co-op. A successful lock stays on its target as the pilot moves their aim. If the target is lost, release the lock button before trying again. A faint, ship-colored sight shows the ship’s heading while searching or holding the Beam Hook control after purchase, including before the hook attaches.
+Hold right mouse or LT to sweep for an eligible target in solo or co-op. A successful lock stays on its target as the pilot moves their aim. If the target is destroyed while its lock button is held, the sweep resumes and can acquire another eligible target. Releasing the lock button ends the sweep. Other target loss requires releasing the button before starting another sweep. A faint, ship-colored sight shows the ship’s heading while searching or holding the Beam Hook control after purchase, including before the hook attaches.
 
 ### Progression gives combat a purpose
 
