@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import { createCoopSimulation } from '../coop/simulation.js';
 import { Asteroid } from '../entities/asteroid.js';
-import { Game } from '../game.js';
+import { Player } from '../entities/player.js';
+import { Projectile } from '../entities/projectile.js';
+import { Game, PLAYER_COLORS } from '../game.js';
 import { ADVENTURE_SHOP } from '../world/experimental_rooms.js';
 
 const dt = 1 / 60;
@@ -149,23 +151,155 @@ test('solo held RMB searches at the cursor and skips ineligible targets', t => {
     assertLock(pilot, east);
 });
 
-test('solo target destruction spends RMB until its next release and press', t => {
-    const { game, pilot, east, south, press, move, release, tick } = setupSolo(t);
+test('solo held RMB reacquires after consecutive destructions and keeps searching after the final target', t => {
+    const { game, pilot, east, south, north, press, move, tick } = setupSolo(t);
+
+    press(east);
+    tick();
+    assertLock(pilot, east);
+
+    const sweep = t.mock.method(game, 'findAimLockTargetAt');
+    for (const [target, next] of [[east, south], [south, north]]) {
+        move(next);
+        const priorSweeps = sweep.mock.callCount();
+        tick();
+        assertLock(pilot, target);
+        assert.equal(sweep.mock.callCount(), priorSweeps);
+
+        assert.equal(game.destroySmallAsteroidEnvironmentally(target), true);
+        assert.equal(game.asteroids.includes(target), false);
+        assertLock(pilot, null);
+        tick();
+        assertLock(pilot, next);
+        assert.equal(sweep.mock.callCount(), priorSweeps + 1);
+    }
+
+    assert.equal(game.destroySmallAsteroidEnvironmentally(north), true);
+    assert.equal(game.destroySmallAsteroidEnvironmentally(north), false);
+    for (let frame = 0; frame < 3; frame++) {
+        const priorSweeps = sweep.mock.callCount();
+        tick();
+        assertLock(pilot, null);
+        assert.equal(pilot.mouseAimLockPhase, 'SEARCHING');
+        assert.equal(sweep.mock.callCount(), priorSweeps + 1);
+    }
+});
+
+test('solo releasing RMB before destruction or during reacquisition cancels the search', t => {
+    const { game, pilot, east, south, north, miss, press, move, release, tick } = setupSolo(t);
 
     press(east);
     tick();
     assertLock(pilot, east);
     move(south);
+    release();
     game.destroySmallAsteroidEnvironmentally(east);
-    assertLock(pilot, null);
     tick();
     assertLock(pilot, null);
-    assert.equal(pilot.mouseAimLockPhase, 'AWAITING_RELEASE');
+    assert.equal(pilot.mouseAimLockPhase, 'ARMED');
 
-    release();
     press(south);
     tick();
     assertLock(pilot, south);
+    move(miss);
+    game.destroySmallAsteroidEnvironmentally(south);
+    tick();
+    assertLock(pilot, null);
+    assert.equal(pilot.mouseAimLockPhase, 'SEARCHING');
+
+    move(north);
+    release();
+    tick();
+    assertLock(pilot, null);
+    assert.equal(pilot.mouseAimLockPhase, 'ARMED');
+});
+
+test('solo held LT reacquires in the trigger hysteresis band and release cancels reacquisition', t => {
+    const { game, pilot, east, south, north, pad, tick } = setupSolo(t);
+    const trigger = pad.buttons[6];
+
+    pad.axes[2] = 1;
+    trigger.value = 0.65;
+    tick();
+    assertLock(pilot, east, 'controller');
+
+    pad.axes[2] = 0;
+    pad.axes[3] = 1;
+    trigger.value = 0.4;
+    tick();
+    assertLock(pilot, east, 'controller');
+    game.destroySmallAsteroidEnvironmentally(east);
+    tick();
+    assertLock(pilot, south, 'controller');
+
+    pad.axes[2] = -1;
+    pad.axes[3] = 0;
+    game.destroySmallAsteroidEnvironmentally(south);
+    tick();
+    assertLock(pilot, null);
+    assert.equal(pilot.controllerAimLockPhase, 'SEARCHING');
+
+    pad.axes[2] = 0;
+    pad.axes[3] = -1;
+    trigger.value = 0.25;
+    tick();
+    assertLock(pilot, null);
+    assert.equal(pilot.controllerAimLockPhase, 'ARMED');
+    trigger.value = 0.65;
+    tick();
+    assertLock(pilot, north, 'controller');
+});
+
+test('solo held RMB reacquires after confirmed death of the locked ship', t => {
+    const { game, pilot, south, press, move, tick } = setupSolo(t);
+    const color = PLAYER_COLORS.find(candidate => candidate !== pilot.color);
+    const ship = Object.assign(new Player(pilot.x + 750, pilot.y, 100, color), {
+        roomId: pilot.roomId, isNPC: true, isOrdinaryExperimentalNPC: true, spawnImmunityTimer: 0
+    });
+    game.players.push(ship);
+    game.indexExperimentalEntity('players', ship);
+
+    press(ship);
+    tick();
+    assertLock(pilot, ship);
+    move(south);
+    assert.equal(game.resolvePlayerDamage(ship, ship.currentHP + ship.shieldCharges, pilot).died, true);
+    assertLock(pilot, null);
+    tick();
+    assertLock(pilot, south);
+});
+
+test('solo held RMB reacquires after missile interception and stays spent after missile expiry', t => {
+    const { game, pilot, south, press, move, release, tick } = setupSolo(t);
+    const addShot = (x, y, flags) => game.addProjectile(Object.assign(new Projectile(x, y, 0, 0), {
+        roomId: pilot.roomId, ...flags
+    }));
+    const intercepted = addShot(pilot.x + 800, pilot.y, { isMissile: true });
+    press(intercepted);
+    tick();
+    assertLock(pilot, intercepted);
+
+    move(south);
+    addShot(intercepted.x, intercepted.y, { owner: pilot, isBallistic: true });
+    tick();
+    assert.equal(intercepted.hasDetonated, true);
+    assertLock(pilot, null);
+    tick();
+    assertLock(pilot, south);
+
+    release();
+    tick();
+    const expiring = addShot(pilot.x - 450, pilot.y, { isSkinnyMissile: true });
+    press(expiring);
+    tick();
+    assertLock(pilot, expiring);
+    move(south);
+    expiring.lifeSpan = dt / 2;
+    tick();
+    assert.equal(expiring.isRemoved, true);
+    tick();
+    assertLock(pilot, null);
+    assert.equal(pilot.mouseAimLockPhase, 'AWAITING_RELEASE');
 });
 
 test('solo mouse and LT searches coexist, cancel on acquisition and require fresh edges to take over', t => {
@@ -303,7 +437,7 @@ function mousePress(pilot, point) {
 
 const mouseRelease = { mouseLock: null, actions: [{ value: 'unlock' }] };
 
-test('the co-op host sweeps independent mouse cursors, filters allies and respects invalidation', t => {
+test('the co-op host sweeps independent mouse cursors, filters allies and reacquires after destruction', t => {
     t.mock.method(Math, 'random', () => 0.75);
     const simulation = createCoopSimulation();
     simulation.admit(1);
@@ -331,14 +465,40 @@ test('the co-op host sweeps independent mouse cursors, filters allies and respec
 
     game.destroySmallAsteroidEnvironmentally(east);
     step({ ...controllerAim, mouseLock: mouseSample(first, south) }, { mouseLock: mouseSample(second, south) });
-    assertLock(first, null);
-    assert.equal(first.mouseAimLockPhase, 'AWAITING_RELEASE');
+    assertLock(first, south);
     assertLock(second, south);
 
     step(mouseRelease, { mouseLock: mouseSample(second, south) });
+    assertLock(first, null);
+    assertLock(second, south);
     step(mousePress(first, south), mouseRelease);
     assertLock(first, south);
     assertLock(second, null);
+});
+
+test('the co-op host reuses held LT aim after destruction and honors a release with no new press', t => {
+    t.mock.method(Math, 'random', () => 0.75);
+    const simulation = createCoopSimulation();
+    simulation.admit(1);
+    const { game } = simulation;
+    const pilot = game.getHumanPlayer();
+    const east = addAsteroid(game, pilot, 450, 0);
+    const south = addAsteroid(game, pilot, 0, 450);
+    addAsteroid(game, pilot, 0, -450);
+    const step = input => simulation.step(dt, new Map([[1, { controller: true, ...input }]]));
+
+    step({ trigger: 0 });
+    step({ trigger: 0.65, controllerAim: 0, actions: [{ value: 'lt-press', lockAim: 0 }] });
+    assertLock(pilot, east, 'controller');
+    game.destroySmallAsteroidEnvironmentally(east);
+    step({ trigger: 0.4, controllerAim: Math.PI / 2 });
+    assertLock(pilot, south, 'controller');
+
+    game.destroySmallAsteroidEnvironmentally(south);
+    step({ trigger: 0.25, controllerAim: -Math.PI / 2, actions: [{ value: 'lt-release' }] });
+    step({ trigger: 0.4, controllerAim: -Math.PI / 2 });
+    assertLock(pilot, null);
+    assert.equal(pilot.controllerAimLockPhase, 'ARMED');
 });
 
 test('co-op preserves mouse and controller ownership through takeover, shop and input loss', t => {
