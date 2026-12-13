@@ -6069,7 +6069,7 @@ export class Game {
                 this.camera,
                 this.gameState === 'PVP',
                 this.swapUI,
-                mapContext
+                { ...mapContext, hazards: this.hazards }
             );
             if (usesRooms && this.worldMapContext && !this.worldMapCanvas.hidden) {
                 const { width, height } = this.worldMapCanvas;

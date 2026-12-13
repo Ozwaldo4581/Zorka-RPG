@@ -80,6 +80,52 @@ test('recipient snapshots prefetch at open entrances and remove entities after d
     assert.equal(simulation.snapshot(2).pilot, guestId);
 });
 
+test('co-op draws tactical indicators from the pilot’s room and only the owner on the world map', () => {
+    const simulation = createCoopSimulation();
+    for (const id of [1, 2, 3]) simulation.admit(id);
+    const { game } = simulation;
+    const [owner, wingmate, scout] = game.players.filter(player => !player.isNPC);
+    const [ownerColor, wingmateColor, scoutColor] = PLAYER_COLORS;
+    owner.color = ownerColor;
+    wingmate.color = wingmateColor;
+    scout.color = scoutColor;
+    const roomId = owner.roomId;
+    const hallway = 'experimental-hallway-1-2';
+    placeInArea(game, owner, roomId, 4800, 5375);
+    placeInArea(game, scout, hallway, 4800, 5750);
+    game.spawnAsteroid('small', 3700, 4900, roomId);
+    game.spawnSpaceDebris(roomId, { x: 4300, y: 4900 });
+
+    const frame = JSON.parse(JSON.stringify(simulation.snapshot(1)));
+    assert.ok(frame.players.some(player => player.pilot === 3 && player.roomId === hallway));
+
+    const canvasRecorder = () => ({
+        colors: [],
+        clearRect() {}, save() {}, restore() {}, fillRect() {}, strokeRect() {}, rect() {}, clip() {},
+        moveTo() {}, lineTo() {}, stroke() {},
+        beginPath() { this.hasMarker = false; },
+        arc() { this.hasMarker = true; },
+        fill() { if (this.hasMarker) this.colors.push(this.fillStyle); }
+    });
+    const view = new Game(null, { headless: true });
+    startAdventureView(view);
+    applyAdventureView(view, frame);
+    Object.assign(view, {
+        assets: {}, ctx: canvasRecorder(), hudPointerType: 'mouse',
+        worldMapCanvas: { hidden: false, width: 1366, height: 768 }, worldMapContext: canvasRecorder(),
+        hud: Object.assign(new HUD(), { drawScoreboard() {}, drawPowerUpMeter() {}, drawXPBar() {}, drawSpeedMeter() {} }),
+        drawSingleScreen() {}, drawExperimentalMessages() {}
+    });
+    view.drawCoopFrame(0);
+
+    assert.ok(view.ctx.colors.includes(ownerColor), 'local pilot');
+    assert.ok(view.ctx.colors.includes(wingmateColor), 'current-room pilot');
+    assert.ok(view.ctx.colors.includes('#444'), 'current-room asteroid');
+    assert.ok(view.ctx.colors.includes('#888'), 'current-room hazard');
+    assert.ok(!view.ctx.colors.includes(scoutColor), 'prefetched adjacent-room pilot stays off the minimap');
+    assert.deepEqual(view.worldMapContext.colors, [ownerColor]);
+});
+
 test('a relevant projectile keeps its owner identity after the owner leaves and expires', () => {
     const simulation = createCoopSimulation();
     simulation.admit(1);

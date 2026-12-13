@@ -132,32 +132,65 @@ test('Adventure minimap projects the pilot position proportionally within the cu
     'one uniform projection scale preserves geometry');
 });
 
-test('Adventure minimap excludes enemies, other pilots and hazards without changing canonical entities', () => {
-  const [room] = createExperimentalOpenWorldAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT);
-  const human = { id: 1, x: 4800, y: 2700, roomId: room.id, color: '#00ffff' };
-  const npc = { id: 2, x: 5000, y: 2700, roomId: room.id, color: '#ff00ff', isNPC: true };
-  const spraak = {
-    id: 0, x: 5200, y: 2700, roomId: room.id, color: '#ffffff', isNPC: true,
-    entityType: SPRAAK_ENTITY_TYPE
-  };
-  const otherPilot = { id: 3, x: 5400, y: 2700, roomId: room.id, color: '#99ff00' };
-  const canonicalPlayers = [human, npc, spraak, otherPilot];
-  const hazards = [{ x: 4800, y: 2400, roomId: room.id }];
-  const asteroids = [{ x: 4800, y: 2000, radius: 100, roomId: room.id }];
-  const markerColors = [];
+test('Adventure minimap uses the original tactical marker styles and current-room eligibility', () => {
+  const rooms = createExperimentalOpenWorldAreas(EXPERIMENTAL_ROOM_WIDTH, EXPERIMENTAL_ROOM_HEIGHT);
+  const [room, otherRoom] = rooms;
+  const entity = (x, fields) => Object.freeze({ x, y: 2700, roomId: room.id, ...fields });
+  const human = entity(3000, { id: 1, color: '#00ff00' });
+  const players = Object.freeze([
+    human,
+    entity(3100, { id: 2, color: '#99ff00' }),
+    entity(3200, { id: 3 }),
+    entity(3300, { id: 4, color: human.color, isNPC: true }),
+    entity(3400, { id: 5, color: '#ad00ff', isNPC: true }),
+    entity(3500, { id: 6, color: '#eb8b22', isNPC: true, isSector9BBGEncounterNPC: true }),
+    entity(3600, { id: 7, color: '#d11130', isNPC: true, isExperimentalFleeingNPC: true }),
+    entity(3700, { id: 8, isNPC: true }),
+    entity(3800, { id: 9, color: '#2222bb', isNPC: true, entityType: SPRAAK_ENTITY_TYPE }),
+    entity(3900, { id: 10, color: '#002299', isDead: true }),
+    entity(4000, { id: 11, color: '#ff8888', isEliminated: true }),
+    entity(4100, { id: 12, color: '#007794', roomId: otherRoom.id }),
+    entity(room.bounds.right + 1, { id: 13, color: '#9999aa' })
+  ]);
+  const hazards = Object.freeze([
+    entity(2500, { radius: 20, isSatellite: true }),
+    entity(2600, { radius: 5, isDebris: true }),
+    entity(2700, { isDestroyed: true }),
+    entity(2800, { roomId: otherRoom.id }),
+    entity(room.bounds.left - 1, {})
+  ]);
+  const asteroids = Object.freeze([
+    entity(2000, { radius: 3 }),
+    entity(2200, { radius: 100 }),
+    entity(2300, { radius: 500, roomId: otherRoom.id }),
+    entity(room.bounds.right + 1, { radius: 500 })
+  ]);
+  const markers = [];
+  const outlines = [];
+  let marker;
   const ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 0,
     fillRect() {}, strokeRect() {}, save() {}, restore() {}, rect() {}, clip() {},
-    beginPath() {}, stroke() {}, moveTo() {}, lineTo() {}, arc() {},
-    fill() { markerColors.push(this.fillStyle); }
+    beginPath() { marker = null; }, moveTo() {}, lineTo() {},
+    arc(x, y, radius) { marker = { x, radius }; },
+    fill() { if (marker) markers.push({ ...marker, color: this.fillStyle }); },
+    stroke() { if (marker) outlines.push({ ...marker, color: this.strokeStyle, width: this.lineWidth }); }
   };
 
-  HUD.prototype.drawMinimap.call({}, ctx, canonicalPlayers, asteroids, {}, false, {
-    usesRooms: true, owner: human, rooms: [room], hazards
+  new HUD().drawMinimap(ctx, players, asteroids, {}, false, {
+    usesRooms: true, owner: human, rooms, hazards,
+    projectiles: [entity(2900, { radius: 12, color: '#123456' })]
   });
 
-  assert.deepEqual(markerColors, [human.color]);
-  assert.deepEqual(canonicalPlayers, [human, npc, spraak, otherPilot]);
-  assert.equal(hazards.length, 1);
-  assert.equal(asteroids.length, 1);
+  const [small, large, ...dots] = markers.sort((a, b) => a.x - b.x);
+  assert.deepEqual([small.color, large.color, small.radius], ['#444', '#444', 1]);
+  const pixelsPerWorldUnit = (large.x - small.x) / (asteroids[1].x - asteroids[0].x);
+  assert.ok(large.radius > 1);
+  assert.ok(Math.abs(large.radius - asteroids[1].radius * pixelsPerWorldUnit) < 1e-10);
+  assert.deepEqual(dots.map(({ color, radius }) => [color, radius]), [
+    ['#888', 2], ['#888', 2],
+    [human.color, 4], ['#99ff00', 4], ['#ffffff', 4], [human.color, 4],
+    ['#ad00ff', 4], ['#eb8b22', 4], ['#ffffff', 4], ['#ff00ff', 4]
+  ]);
+  assert.deepEqual(outlines, [{ x: dots[2].x, radius: 4, color: '#fff', width: 1 }]);
 });

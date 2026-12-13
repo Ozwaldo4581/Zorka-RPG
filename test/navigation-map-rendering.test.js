@@ -149,6 +149,34 @@ test('both maps follow the locally rendered pilot pose without changing its auth
     assert.equal(owner.roomId, firstHallway.id);
 });
 
+test('local tactical indicators follow room transitions and never appear on the world map', () => {
+    const owner = makePilot(starter, '#ffab00', [starter]);
+    const areas = [starter, firstHallway, sector2];
+    const pilots = areas.map((area, index) => ({
+        ...makePilot(area, ['#7fff00', '#0099ff', '#ec2662'][index]), id: index + 2
+    }));
+    const players = [owner, ...pilots];
+    const asteroids = pilots.map(({ roomId, x, y }) => ({ roomId, x: x - 100, y, radius: 80 }));
+    const hazards = pilots.map(({ roomId, x, y }) => ({ roomId, x: x + 100, y, isSatellite: true }));
+    const context = { usesRooms: true, owner, rooms, doors, shop: ADVENTURE_SHOP, hazards };
+    const hud = new HUD();
+
+    for (const pilot of pilots) {
+        Object.assign(owner, { roomId: pilot.roomId, x: pilot.x, y: pilot.y });
+        const local = recordDrawing();
+        hud.drawMinimap(local, players, asteroids, {}, false, context);
+        assert.deepEqual(local.markers.map(marker => marker.color).sort(), ['#444', '#888', owner.color, pilot.color].sort());
+
+        const world = recordDrawing();
+        hud.drawWorldMap(world, { ...context, players, asteroids }, viewport);
+        const mapWithoutTacticalEntities = drawWorld(owner);
+        assert.deepEqual(world.markers, mapWithoutTacticalEntities.markers);
+        assert.deepEqual(world.markers.map(marker => marker.color), [owner.color]);
+        assert.deepEqual(worldWallPoints(world), worldWallPoints(mapWithoutTacticalEntities));
+        assert.deepEqual([...owner.discoveredRoomIds], [starter.id]);
+    }
+});
+
 test('the local map keeps the pilot marker at its edge during travel beyond the authoritative area', () => {
     const owner = makePilot(starter);
     owner.x = starter.bounds.right + 1000;

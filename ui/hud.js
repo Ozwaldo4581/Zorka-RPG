@@ -578,7 +578,7 @@ export class HUD {
 
     drawMinimap(ctx, players, asteroids, camera, swapUI = false, minimapContext = null) {
         if (minimapContext?.usesRooms) {
-            drawLocalNavigationMap(ctx, swapUI, minimapContext);
+            drawLocalNavigationMap(ctx, swapUI, minimapContext, players, asteroids);
             return;
         }
 
