@@ -1,9 +1,10 @@
 import { Player, getVibrationRenderOffset } from './player.js';
+import { SPRAAK_ENTITY_TYPE } from './entity_types.js';
 import {
     getDirectionalForce, getEmergencyBrakeForce, slideVelocity, sweptCircleContactTime, updateNewtonian
 } from '../physics.js';
 
-export const SPRAAK_ENTITY_TYPE = 'SPRAAK';
+export { SPRAAK_ENTITY_TYPE } from './entity_types.js';
 export const SPRAAK_SIZE_MULTIPLIER = 1;
 export const SPRAAK_SPAWN_CHANCE = 0.33;
 export const SPRAAK_AGGRESSIVE_CHANCE = 0.8;
